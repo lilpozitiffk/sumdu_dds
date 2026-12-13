@@ -4,5 +4,5 @@ target/
 .vscode/
 *.log
 .env
-reports/*.json
-reports/*.html
+**/reports/*.json
+**/reports/*.html
