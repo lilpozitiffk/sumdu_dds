@@ -31,8 +31,8 @@ REST API для спільного планування подорожей на 
 1. Створити базу та схему:
    ```
    psql -U postgres -f db/000_create_database.sql
-   psql -U postgres -d traveler -f db/001_schema.sql
-   psql -U postgres -d traveler -f db/002_location_version.sql
+   psql -U postgres -d traveler -f db/migrations/001_schema.sql
+   psql -U postgres -d traveler -f db/migrations/002_location_version.sql
    ```
 2. Зібрати і запустити (параметри підключення беруться зі змінних оточення):
    ```

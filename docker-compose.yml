@@ -1,38 +1,70 @@
 name: traveler
 
+x-postgres-base: &postgres-base
+  image: postgres:18-alpine
+  restart: unless-stopped
+  environment:
+    POSTGRES_DB: ${DB_NAME:?set DB_NAME in .env}
+    POSTGRES_USER: ${DB_USER:?set DB_USER in .env}
+    POSTGRES_PASSWORD: ${DB_PASSWORD:?set DB_PASSWORD in .env}
+  command:
+    - "postgres"
+    - "-c"
+    - "listen_addresses=*"
+    - "-c"
+    - "wal_level=logical"
+    - "-c"
+    - "max_replication_slots=10"
+    - "-c"
+    - "max_wal_senders=10"
+    - "-c"
+    - "max_logical_replication_workers=4"
+    - "-c"
+    - "max_worker_processes=10"
+  networks:
+    - backend
+  healthcheck:
+    test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+    interval: 10s
+    timeout: 5s
+    retries: 5
+    start_period: 30s
+  deploy:
+    resources:
+      limits:
+        cpus: "${DB_CPUS:-2.0}"
+        memory: ${DB_MEMORY:-1G}
+  logging:
+    driver: json-file
+    options:
+      max-size: "10m"
+      max-file: "3"
+  security_opt:
+    - no-new-privileges:true
+
 services:
-  # PostgreSQL 18 database for TravelerAPI, schema is created on first start
+  # PostgreSQL 18 primary database (publisher), the application writes and reads here
   db:
-    image: postgres:18-alpine
-    restart: unless-stopped
-    environment:
-      POSTGRES_DB: ${DB_NAME:?set DB_NAME in .env}
-      POSTGRES_USER: ${DB_USER:?set DB_USER in .env}
-      POSTGRES_PASSWORD: ${DB_PASSWORD:?set DB_PASSWORD in .env}
+    <<: *postgres-base
     volumes:
       - pgdata:/var/lib/postgresql
-      - ./db/001_schema.sql:/docker-entrypoint-initdb.d/001_schema.sql:ro
-      - ./db/002_location_version.sql:/docker-entrypoint-initdb.d/002_location_version.sql:ro
-    networks:
-      - backend
-    healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
-      interval: 10s
-      timeout: 5s
-      retries: 5
-      start_period: 30s
-    deploy:
-      resources:
-        limits:
-          cpus: "${DB_CPUS:-2.0}"
-          memory: ${DB_MEMORY:-1G}
-    logging:
-      driver: json-file
-      options:
-        max-size: "10m"
-        max-file: "3"
-    security_opt:
-      - no-new-privileges:true
+      - ./db/migrations:/docker-entrypoint-migrations:ro
+      - ./db/replications/publisher:/docker-entrypoint-replications:ro
+      - ./db/replications/common:/docker-entrypoint-initdb.d:ro
+
+  # PostgreSQL 18 logical replica (subscriber) of the primary database
+  db-replica:
+    <<: *postgres-base
+    volumes:
+      - pgdata_replica:/var/lib/postgresql
+      - ./db/migrations:/docker-entrypoint-migrations:ro
+      - ./db/replications/subscriber:/docker-entrypoint-replications:ro
+      - ./db/replications/common:/docker-entrypoint-initdb.d:ro
+    ports:
+      - "${DB_REPLICA_PORT:-55432}:5432"
+    depends_on:
+      db:
+        condition: service_healthy
 
   # TravelerAPI Spring Boot application
   web:
@@ -80,6 +112,7 @@ services:
 
 volumes:
   pgdata:
+  pgdata_replica:
 
 networks:
   backend:
