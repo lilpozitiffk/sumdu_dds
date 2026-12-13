@@ -76,7 +76,7 @@ public class LocationRepository {
 
     public void shiftOrders(UUID planId, UUID exceptId, int from, int to, int delta) {
         jdbc.sql("""
-                        UPDATE locations SET visit_order = visit_order + :delta
+                        UPDATE locations SET visit_order = visit_order + :delta, version = version + 1
                         WHERE travel_plan_id = :planId AND id <> :exceptId AND visit_order BETWEEN :from AND :to
                         """)
                 .param("delta", delta)
@@ -91,7 +91,7 @@ public class LocationRepository {
         String set = columns.keySet().stream()
                 .map(c -> c + " = :" + c)
                 .collect(Collectors.joining(", "));
-        JdbcClient.StatementSpec spec = jdbc.sql("UPDATE locations SET " + set + " WHERE id = :id RETURNING *")
+        JdbcClient.StatementSpec spec = jdbc.sql("UPDATE locations SET " + set + ", version = version + 1 WHERE id = :id RETURNING *")
                 .param("id", id);
         for (Map.Entry<String, Object> e : columns.entrySet()) {
             spec = spec.param(e.getKey(), e.getValue());
@@ -116,6 +116,7 @@ public class LocationRepository {
                 rs.getObject("departure_date", OffsetDateTime.class),
                 rs.getBigDecimal("budget"),
                 rs.getString("notes"),
+                rs.getInt("version"),
                 rs.getObject("created_at", OffsetDateTime.class));
     }
 }

@@ -84,12 +84,14 @@ Content-Type: application/json
 {
   "name": "Eiffel Tower (Night Visit)",
   "budget": 30.00,
-  "notes": "Amazing night illumination"
+  "notes": "Amazing night illumination",
+  "version": 1
 }
 
 HTTP 200
 [Asserts]
 jsonpath "$.name" == "Eiffel Tower (Night Visit)"
+jsonpath "$.version" == 2
 jsonpath "$.budget" == 30.00
 jsonpath "$.notes" == "Amazing night illumination"
 

@@ -7,6 +7,7 @@ import jakarta.validation.constraints.DecimalMax;
 import jakarta.validation.constraints.DecimalMin;
 import jakarta.validation.constraints.Digits;
 import jakarta.validation.constraints.Min;
+import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
 
@@ -40,6 +41,10 @@ public class UpdateLocationRequest extends PatchRequest {
 
     @Min(value = 1, message = "Visit order must be a positive integer")
     private Integer visitOrder;
+
+    @NotNull(message = "Version is required for optimistic locking")
+    @Min(value = 1, message = "Version must be a positive integer")
+    private Integer version;
 
     public String getName() {
         return name;
@@ -120,5 +125,13 @@ public class UpdateLocationRequest extends PatchRequest {
     public void setVisitOrder(Integer visitOrder) {
         this.visitOrder = visitOrder;
         mark("visit_order");
+    }
+
+    public Integer getVersion() {
+        return version;
+    }
+
+    public void setVersion(Integer version) {
+        this.version = version;
     }
 }

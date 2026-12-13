@@ -16,5 +16,6 @@ public record Location(
         OffsetDateTime departureDate,
         BigDecimal budget,
         String notes,
+        int version,
         OffsetDateTime createdAt) {
 }

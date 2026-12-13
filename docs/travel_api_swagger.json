@@ -249,6 +249,9 @@
           "404": {
             "$ref": "#/components/responses/NotFound"
           },
+          "409": {
+            "$ref": "#/components/responses/ConflictError"
+          },
           "500": {
             "$ref": "#/components/responses/InternalError"
           }
@@ -479,7 +482,7 @@
       },
       "Location": {
         "type": "object",
-        "required": ["id", "travel_plan_id", "name", "visit_order", "created_at"],
+        "required": ["id", "travel_plan_id", "name", "visit_order", "version", "created_at"],
         "properties": {
           "id": {
             "type": "string",
@@ -550,6 +553,11 @@
             "nullable": true,
             "description": "Additional notes about this location"
           },
+          "version": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Version number for optimistic locking of the location"
+          },
           "created_at": {
             "type": "string",
             "format": "date-time",
@@ -613,6 +621,7 @@
       },
       "UpdateLocationRequest": {
         "type": "object",
+        "required": ["version"],
         "properties": {
           "name": {
             "type": "string",
@@ -661,6 +670,16 @@
             "type": "string",
             "nullable": true,
             "description": "Additional notes"
+          },
+          "visit_order": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "New position in the route; other locations are shifted. A value above the last position moves the location to the end"
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Current version of the location for optimistic locking"
           }
         }
       },

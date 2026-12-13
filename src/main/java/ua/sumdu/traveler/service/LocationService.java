@@ -12,6 +12,7 @@ import ua.sumdu.traveler.api.dto.CreateLocationRequest;
 import ua.sumdu.traveler.api.dto.UpdateLocationRequest;
 import ua.sumdu.traveler.error.NotFoundException;
 import ua.sumdu.traveler.error.ValidationException;
+import ua.sumdu.traveler.error.VersionConflictException;
 import ua.sumdu.traveler.model.Location;
 import ua.sumdu.traveler.repository.LocationRepository;
 import ua.sumdu.traveler.repository.TravelPlanRepository;
@@ -43,6 +44,9 @@ public class LocationService {
             plans.lockForUpdate(planId);
         }
         Location current = locations.findForUpdate(id).orElseThrow(() -> new NotFoundException("Location not found"));
+        if (current.version() != r.getVersion()) {
+            throw new VersionConflictException("location was modified by another user", current.version());
+        }
 
         OffsetDateTime arrival = r.has("arrival_date") ? r.getArrivalDate() : current.arrivalDate();
         OffsetDateTime departure = r.has("departure_date") ? r.getDepartureDate() : current.departureDate();
