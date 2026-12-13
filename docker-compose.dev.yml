@@ -1,0 +1,11 @@
+services:
+  # Development: database port is published for psql and IntelliJ IDEA
+  db:
+    ports:
+      - "${DB_PORT:-5433}:5432"
+
+  # Development: no automatic restart and detailed application logs
+  web:
+    restart: "no"
+    environment:
+      LOGGING_LEVEL_UA_SUMDU: DEBUG
