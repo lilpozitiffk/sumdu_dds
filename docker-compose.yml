@@ -9,6 +9,8 @@ x-postgres-base: &postgres-base
     POSTGRES_PASSWORD: ${DB_PASSWORD:?set DB_PASSWORD in .env}
     REPLICATION_USER: ${REPLICATION_USER:?set REPLICATION_USER in .env}
     REPLICATION_PASSWORD: ${REPLICATION_PASSWORD:?set REPLICATION_PASSWORD in .env}
+    SYNC_STANDBY_NAMES: ${SYNC_STANDBY_NAMES:-}
+    SYNC_COMMIT: ${SYNC_COMMIT:-on}
   command:
     - "postgres"
     - "-c"
