@@ -49,6 +49,34 @@ REST API для спільного планування подорожей на 
    | `DB_POOL_SIZE` | `20` |
 3. Перевірка: `http://localhost:4567/health`
 
+## Запуск у Docker
+
+Потрібен лише Docker Desktop: jar збирається всередині образу (multi-stage build).
+
+1. Створити `.env` з прикладу і вписати пароль:
+   ```
+   copy .env.example .env
+   ```
+2. Зібрати і запустити:
+   ```
+   docker compose up --build
+   ```
+   Схема БД створюється автоматично при першому старті (скрипти з `db/` монтуються в `docker-entrypoint-initdb.d`).
+3. Перевірка: `http://localhost:4567/health`
+
+| Файл | Призначення |
+|---|---|
+| `Dockerfile` | етап `build` (Maven + JDK 21) збирає jar, етап `runtime` (JRE 21 Alpine) запускає його від користувача без прав root |
+| `docker-compose.yml` | сервіси `db` (PostgreSQL 18) і `web` (застосунок), healthcheck, ліміти ресурсів, іменований том `pgdata` |
+| `docker-compose.dev.yml` | доповнення для розробки: порт БД 5433 назовні, детальні логи |
+| `.env.example` | усі змінні оточення з прикладами значень |
+| `.dockerignore` | що не потрапляє в образ |
+
+Режим розробки:
+```
+docker compose -f docker-compose.yml -f docker-compose.dev.yml up --build
+```
+
 ## Тести
 
 ```
