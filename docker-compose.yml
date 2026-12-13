@@ -46,6 +46,21 @@ x-postgres-base: &postgres-base
   security_opt:
     - no-new-privileges:true
 
+x-replica-environment: &replica-environment
+  POSTGRES_DB: ${DB_NAME:?set DB_NAME in .env}
+  POSTGRES_USER: ${DB_USER:?set DB_USER in .env}
+  POSTGRES_PASSWORD: ${DB_PASSWORD:?set DB_PASSWORD in .env}
+  REPLICATION_USER: ${REPLICATION_USER:?set REPLICATION_USER in .env}
+  REPLICATION_PASSWORD: ${REPLICATION_PASSWORD:?set REPLICATION_PASSWORD in .env}
+  PRIMARY_HOST: db
+
+x-postgres-replica: &postgres-replica
+  <<: *postgres-base
+  entrypoint: ["bash", "/docker-entrypoint-replications/replica-entrypoint.sh"]
+  depends_on:
+    db:
+      condition: service_healthy
+
 services:
   # PostgreSQL 18 primary database, the application writes and reads here
   db:
@@ -56,26 +71,29 @@ services:
       - ./db/replications/publisher:/docker-entrypoint-replications:ro
       - ./db/replications/common:/docker-entrypoint-initdb.d:ro
 
-  # PostgreSQL 18 physical streaming replica (hot standby, read only)
-  db-replica:
-    <<: *postgres-base
-    entrypoint: ["bash", "/docker-entrypoint-replications/replica-entrypoint.sh"]
+  # PostgreSQL 18 physical streaming replica 1 (hot standby, read only)
+  db-replica-1:
+    <<: *postgres-replica
     volumes:
-      - pgdata_replica:/var/lib/postgresql
+      - pgdata_replica_1:/var/lib/postgresql
       - ./db/replications/subscriber:/docker-entrypoint-replications:ro
     environment:
-      POSTGRES_DB: ${DB_NAME:?set DB_NAME in .env}
-      POSTGRES_USER: ${DB_USER:?set DB_USER in .env}
-      POSTGRES_PASSWORD: ${DB_PASSWORD:?set DB_PASSWORD in .env}
-      REPLICATION_USER: ${REPLICATION_USER:?set REPLICATION_USER in .env}
-      REPLICATION_PASSWORD: ${REPLICATION_PASSWORD:?set REPLICATION_PASSWORD in .env}
-      PRIMARY_HOST: db
+      <<: *replica-environment
       REPLICA_NAME: replica1
     ports:
-      - "${DB_REPLICA_PORT:-55432}:5432"
-    depends_on:
-      db:
-        condition: service_healthy
+      - "${DB_REPLICA_1_PORT:-55432}:5432"
+
+  # PostgreSQL 18 physical streaming replica 2 (hot standby, read only)
+  db-replica-2:
+    <<: *postgres-replica
+    volumes:
+      - pgdata_replica_2:/var/lib/postgresql
+      - ./db/replications/subscriber:/docker-entrypoint-replications:ro
+    environment:
+      <<: *replica-environment
+      REPLICA_NAME: replica2
+    ports:
+      - "${DB_REPLICA_2_PORT:-55433}:5432"
 
   # TravelerAPI Spring Boot application
   web:
@@ -123,7 +141,8 @@ services:
 
 volumes:
   pgdata:
-  pgdata_replica:
+  pgdata_replica_1:
+  pgdata_replica_2:
 
 networks:
   backend:
