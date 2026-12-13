@@ -14,15 +14,15 @@ x-postgres-base: &postgres-base
     - "-c"
     - "listen_addresses=*"
     - "-c"
-    - "wal_level=logical"
-    - "-c"
-    - "max_replication_slots=10"
+    - "wal_level=replica"
     - "-c"
     - "max_wal_senders=10"
     - "-c"
-    - "max_logical_replication_workers=4"
+    - "max_replication_slots=10"
     - "-c"
-    - "max_worker_processes=10"
+    - "hot_standby=on"
+    - "-c"
+    - "max_slot_wal_keep_size=1GB"
   networks:
     - backend
   healthcheck:
@@ -45,7 +45,7 @@ x-postgres-base: &postgres-base
     - no-new-privileges:true
 
 services:
-  # PostgreSQL 18 primary database (publisher), the application writes and reads here
+  # PostgreSQL 18 primary database, the application writes and reads here
   db:
     <<: *postgres-base
     volumes:
@@ -54,14 +54,21 @@ services:
       - ./db/replications/publisher:/docker-entrypoint-replications:ro
       - ./db/replications/common:/docker-entrypoint-initdb.d:ro
 
-  # PostgreSQL 18 logical replica (subscriber) of the primary database
+  # PostgreSQL 18 physical streaming replica (hot standby, read only)
   db-replica:
     <<: *postgres-base
+    entrypoint: ["bash", "/docker-entrypoint-replications/replica-entrypoint.sh"]
     volumes:
       - pgdata_replica:/var/lib/postgresql
-      - ./db/migrations:/docker-entrypoint-migrations:ro
       - ./db/replications/subscriber:/docker-entrypoint-replications:ro
-      - ./db/replications/common:/docker-entrypoint-initdb.d:ro
+    environment:
+      POSTGRES_DB: ${DB_NAME:?set DB_NAME in .env}
+      POSTGRES_USER: ${DB_USER:?set DB_USER in .env}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?set DB_PASSWORD in .env}
+      REPLICATION_USER: ${REPLICATION_USER:?set REPLICATION_USER in .env}
+      REPLICATION_PASSWORD: ${REPLICATION_PASSWORD:?set REPLICATION_PASSWORD in .env}
+      PRIMARY_HOST: db
+      REPLICA_NAME: replica1
     ports:
       - "${DB_REPLICA_PORT:-55432}:5432"
     depends_on:
