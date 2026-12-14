@@ -79,6 +79,41 @@ services:
       - ./db/migrations:/docker-entrypoint-migrations:ro
       - ./db/sharding:/docker-entrypoint-initdb.d:ro
 
+  # S3-compatible object storage for location photos (SeaweedFS)
+  seaweedfs:
+    image: chrislusf/seaweedfs:4.57
+    restart: unless-stopped
+    entrypoint: ["sh", "/storage/seaweedfs-start.sh"]
+    environment:
+      S3_ACCESS_KEY: ${S3_ACCESS_KEY:?set S3_ACCESS_KEY in .env}
+      S3_SECRET_KEY: ${S3_SECRET_KEY:?set S3_SECRET_KEY in .env}
+      S3_BUCKET: ${S3_BUCKET:-traveler-photos}
+    volumes:
+      - s3data:/data
+      - ./storage:/storage:ro
+    ports:
+      - "${S3_BIND:-127.0.0.1}:${S3_PORT:-8333}:8333"
+    networks:
+      - backend
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8333/healthz"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+    deploy:
+      resources:
+        limits:
+          cpus: "${S3_CPUS:-1.0}"
+          memory: ${S3_MEMORY:-512M}
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    security_opt:
+      - no-new-privileges:true
+
   # TravelerAPI Spring Boot application
   web:
     build:
@@ -93,6 +128,11 @@ services:
       DB_USER: ${DB_USER}
       DB_PASSWORD: ${DB_PASSWORD}
       DB_POOL_SIZE_PER_SHARD: ${DB_POOL_SIZE_PER_SHARD:-5}
+      S3_ENDPOINT: http://seaweedfs:8333
+      S3_PUBLIC_ENDPOINT: ${S3_PUBLIC_ENDPOINT:-http://localhost:8333}
+      S3_BUCKET: ${S3_BUCKET:-traveler-photos}
+      S3_ACCESS_KEY: ${S3_ACCESS_KEY}
+      S3_SECRET_KEY: ${S3_SECRET_KEY}
       JAVA_OPTS: ${JAVA_OPTS:--XX:MaxRAMPercentage=75}
     volumes:
       - ./mapping.json:/app/mapping.json:ro
@@ -106,6 +146,8 @@ services:
       postgres_02:
         condition: service_healthy
       postgres_03:
+        condition: service_healthy
+      seaweedfs:
         condition: service_healthy
     networks:
       - backend
@@ -136,6 +178,7 @@ volumes:
   pgdata_01:
   pgdata_02:
   pgdata_03:
+  s3data:
 
 networks:
   backend:
