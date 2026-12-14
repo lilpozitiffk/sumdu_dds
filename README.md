@@ -21,35 +21,41 @@ REST API для спільного планування подорожей на 
 | `src/main/java/ua/sumdu/traveler/model` | об'єкти відповідей API |
 | `src/main/java/ua/sumdu/traveler/error` | винятки та перетворення їх у HTTP-коди 400/404/409/500 |
 | `src/main/java/ua/sumdu/traveler/config` | заголовки безпеки відповідей |
-| `src/main/resources/application.properties` | порт, підключення до БД, формат JSON |
-| `db/000_create_database.sql` | створення бази для запуску без Docker |
-| `db/migrations/` | SQL-скрипти схеми БД |
-| `db/replications/` | скрипти налаштування реплікації (основний сервер і репліки) |
+| `src/main/java/ua/sumdu/traveler/sharding` | шардування: читання `mapping.json`, 16 пулів з'єднань, вибір бази за id |
+| `src/main/java/ua/sumdu/traveler/cli` | CLI `apply-sql`: застосування SQL-скрипта до всіх 16 баз |
+| `src/main/resources/application.properties` | порт, шлях до `mapping.json`, пули з'єднань, формат JSON |
+| `mapping.json` | адреси 16 баз усередині мережі Docker |
+| `mapping.local.json` | адреси тих самих баз з ПК (порти 5433–5436 з `docker-compose.dev.yml`) |
+| `db/000_create_database.sql` | створення однієї бази для запуску без шардування (ЛР1–ЛР5) |
+| `db/migrations/` | SQL-скрипти схеми БД, застосовуються до кожної з 16 баз |
+| `db/sharding/` | ініціалізація серверів: створення баз `db_0`..`db_f`, правила `pg_hba.conf` |
+| `db/examples/` | приклад скрипта для перевірки відкату в `apply-sql` |
 | `docs/` | Swagger-документація та схема БД |
 | `tests/` | Hurl-тести |
 
 ## Запуск
 
-1. Створити базу та схему:
+Дані зберігаються в 16 базах на чотирьох серверах PostgreSQL, тому сервери зручніше запускати в Docker (див. нижче), а застосунок можна запускати і з IntelliJ IDEA:
+
+1. Запустити лише сервери баз у режимі розробки:
    ```
-   psql -U postgres -f db/000_create_database.sql
-   psql -U postgres -d traveler -f db/migrations/001_schema.sql
-   psql -U postgres -d traveler -f db/migrations/002_location_version.sql
+   copy .env.example .env
+   docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d postgres_00 postgres_01 postgres_02 postgres_03
    ```
-2. Зібрати і запустити (параметри підключення беруться зі змінних оточення):
+2. Зібрати і запустити застосунок (за замовчуванням читає `mapping.local.json`):
    ```
    mvn package
-   set DB_PASSWORD=<пароль postgres>
+   set DB_PASSWORD=<пароль з .env>
    java -jar target/traveler-api.jar
    ```
    | Змінна | За замовчуванням |
    |---|---|
    | `PORT` | `4567` |
-   | `DB_URL` | `jdbc:postgresql://localhost:5432/traveler` |
-   | `DB_USER` | `postgres` |
-   | `DB_PASSWORD` | `postgres` |
-   | `DB_POOL_SIZE` | `20` |
-3. Перевірка: `http://localhost:4567/health`
+   | `SHARD_MAPPING` | `mapping.local.json` |
+   | `DB_USER` | `traveler` |
+   | `DB_PASSWORD` | `change_me` |
+   | `DB_POOL_SIZE_PER_SHARD` | `5` |
+3. Перевірка: `http://localhost:4567/health` (у відповіді стан кожної з 16 баз)
 
 ## Запуск у Docker
 
@@ -63,14 +69,14 @@ REST API для спільного планування подорожей на 
    ```
    docker compose up --build
    ```
-   Схема БД і реплікація налаштовуються автоматично при першому старті (див. розділ «Реплікація»).
+   Бази `db_0`..`db_f` і схема створюються автоматично при першому старті (див. розділ «Шардування»).
 3. Перевірка: `http://localhost:4567/health`
 
 | Файл | Призначення |
 |---|---|
 | `Dockerfile` | етап `build` (Maven + JDK 21) збирає jar, етап `runtime` (JRE 21 Alpine) запускає його від користувача без прав root |
-| `docker-compose.yml` | сервіси `db` (основний PostgreSQL 18), `db-replica-1` і `db-replica-2` (репліки), `web` (застосунок), healthcheck, ліміти ресурсів, іменовані томи |
-| `docker-compose.dev.yml` | доповнення для розробки: порти БД 5433, 55432, 55433 на `127.0.0.1`, детальні логи |
+| `docker-compose.yml` | сервіси `postgres_00`..`postgres_03` (по 4 бази на сервер), `web` (застосунок), healthcheck, ліміти ресурсів, іменовані томи |
+| `docker-compose.dev.yml` | доповнення для розробки: порти серверів 5433–5436 на `127.0.0.1`, детальні логи |
 | `.env.example` | усі змінні оточення з прикладами значень |
 | `.dockerignore` | що не потрапляє в образ |
 
@@ -79,18 +85,22 @@ REST API для спільного планування подорожей на 
 docker compose -f docker-compose.yml -f docker-compose.dev.yml up --build
 ```
 
-## Реплікація
+## Шардування
 
-Фізична потокова реплікація PostgreSQL: основний сервер `db` і дві репліки в режимі hot standby (лише читання). Застосунок працює тільки з `db`.
+Плани подорожей розподілені між 16 базами `db_0`..`db_f` за останнім символом свого UUID. Чотири сервери PostgreSQL тримають по чотири бази (віртуальні вузли):
 
-- При першому старті `db/replications/common/500_orchestrate.sh` застосовує `db/migrations/`, потім скрипти з `db/replications/publisher/`: користувач реплікації, правила `pg_hba.conf`, режим синхронної реплікації.
-- Репліка стартує через `db/replications/subscriber/replica-entrypoint.sh`: якщо її том порожній, копіює дані основного сервера (`pg_basebackup`) зі своїм слотом реплікації, далі отримує WAL-журнал.
-- Логін і пароль користувача реплікації задаються в `.env` (`REPLICATION_USER`, `REPLICATION_PASSWORD`).
-- Синхронна реплікація: `SYNC_STANDBY_NAMES=ANY 1 (replica1, replica2)` — COMMIT чекає підтвердження хоча б від однієї репліки. Порожнє значення вмикає асинхронний режим. Значення застосовується при створенні бази; на працюючій базі:
-  ```
-  ALTER SYSTEM SET synchronous_standby_names = ''; SELECT pg_reload_conf();
-  ```
-- Назовні відкрито лише порт застосунку на `127.0.0.1`. Порти баз відкриває тільки `docker-compose.dev.yml`, `pg_hba.conf` пускає лише з мережі Docker (`samenet`).
+| Сервер | Бази |
+|---|---|
+| `postgres_00` | `db_0`, `db_1`, `db_2`, `db_3` |
+| `postgres_01` | `db_4`, `db_5`, `db_6`, `db_7` |
+| `postgres_02` | `db_8`, `db_9`, `db_a`, `db_b` |
+| `postgres_03` | `db_c`, `db_d`, `db_e`, `db_f` |
+
+- Яка база на якому сервері, записано в `mapping.json`. Щоб перенести базу на інший сервер, достатньо змінити один рядок у файлі, код не змінюється.
+- Id плану генерує застосунок до `INSERT`, бо за ним обирається база. Локації зберігаються в базі свого плану, а останній символ id локації збігається з останнім символом id плану, тому `/api/locations/{id}` теж одразу знає базу.
+- Для кожної бази окремий пул HikariCP (`DB_POOL_SIZE_PER_SHARD`), над ними один `AbstractRoutingDataSource`. Транзакції, `SELECT ... FOR UPDATE` і перевірка версій працюють як раніше, бо план і його локації в одній базі.
+- `GET /api/travel-plans` опитує всі 16 баз паралельно, кожна повертає перші `offset + limit` планів, застосунок зливає їх і вирізає сторінку.
+- При першому старті `db/sharding/010_init_shard.sh` створює бази зі змінної `SHARD_DATABASES` і застосовує до кожної всі `db/migrations/*.sql`; `020_pg_hba.sh` пускає підключення лише з мережі Docker (`samenet`).
 
 Скрипти ініціалізації виконуються лише на порожніх томах. Щоб перестворити все з нуля:
 ```
@@ -98,12 +108,28 @@ docker compose down -v
 docker compose up --build
 ```
 
-Перевірка (режим розробки):
+## CLI apply-sql
+
+Застосовує один SQL-файл (DML або DDL) до всіх 16 баз. Зміни фіксуються лише якщо скрипт пройшов у всіх базах (двофазний коміт: `PREPARE TRANSACTION` у всіх базах, потім `COMMIT PREPARED`). Пароль береться тільки зі змінної `DB_PASSWORD`.
+
+З ПК (сервери запущені з `docker-compose.dev.yml`):
 ```
-psql -h 127.0.0.1 -p 5433 -U traveler -d traveler -c "select application_name, state, sync_state from pg_stat_replication"
-psql -h 127.0.0.1 -p 55432 -U traveler -d traveler -c "select count(*) from travel_plans"
-psql -h 127.0.0.1 -p 55433 -U traveler -d traveler -c "select count(*) from travel_plans"
+set DB_PASSWORD=<пароль з .env>
+java -jar target/traveler-api.jar apply-sql db/migrations/003_plans_page_index.sql
+java -jar target/traveler-api.jar apply-sql db/examples/fail-on-db_7.sql
 ```
+З Docker (той самий образ, `mapping.json` з мережі Docker):
+```
+docker compose run --rm --no-deps -v ./db/migrations:/scripts:ro web apply-sql /scripts/003_plans_page_index.sql
+```
+
+| Код виходу | Значення |
+|---|---|
+| `0` | скрипт застосовано в усіх 16 базах |
+| `1` | помилка, зміни відкочено в усіх базах |
+| `2` | частина баз не підтвердила `COMMIT PREPARED`; інструмент друкує команди, які треба виконати на цих базах |
+
+Обмеження: команди, які PostgreSQL не виконує всередині транзакції (`CREATE DATABASE`, `VACUUM`, `CREATE INDEX CONCURRENTLY`), через `apply-sql` не застосовуються. Серверам потрібен `max_prepared_transactions > 0` (задано в `docker-compose.yml`).
 
 ## Тести
 
