@@ -7,6 +7,7 @@ REST API для спільного планування подорожей на 
 - Java 21, Spring Boot 3.5 (Spring Web, Bean Validation)
 - Spring JDBC (`JdbcClient`) з параметризованими SQL-запитами, без ORM
 - PostgreSQL 18, драйвер PostgreSQL JDBC, пул з'єднань HikariCP
+- SeaweedFS (S3-сумісне сховище файлів), AWS SDK for Java v2 (клієнт S3, підписані посилання)
 - Maven
 - Hurl для інтеграційних тестів
 
@@ -22,6 +23,7 @@ REST API для спільного планування подорожей на 
 | `src/main/java/ua/sumdu/traveler/error` | винятки та перетворення їх у HTTP-коди 400/404/409/500 |
 | `src/main/java/ua/sumdu/traveler/config` | заголовки безпеки відповідей |
 | `src/main/java/ua/sumdu/traveler/sharding` | шардування: читання `mapping.json`, 16 пулів з'єднань, вибір бази за id |
+| `src/main/java/ua/sumdu/traveler/storage` | робота з S3: клієнт, створення бакета, підписані посилання на завантаження та перегляд фото |
 | `src/main/java/ua/sumdu/traveler/cli` | CLI `apply-sql`: застосування SQL-скрипта до всіх 16 баз |
 | `src/main/resources/application.properties` | порт, шлях до `mapping.json`, пули з'єднань, формат JSON |
 | `mapping.json` | адреси 16 баз усередині мережі Docker |
@@ -29,9 +31,10 @@ REST API для спільного планування подорожей на 
 | `db/000_create_database.sql` | створення однієї бази для запуску без шардування (ЛР1–ЛР5) |
 | `db/migrations/` | SQL-скрипти схеми БД, застосовуються до кожної з 16 баз |
 | `db/sharding/` | ініціалізація серверів: створення баз `db_0`..`db_f`, правила `pg_hba.conf` |
+| `storage/seaweedfs-start.sh` | запуск SeaweedFS з ключем доступу застосунку з `.env` |
 | `db/examples/` | приклад скрипта для перевірки відкату в `apply-sql` |
 | `docs/` | Swagger-документація та схема БД |
-| `tests/` | Hurl-тести |
+| `tests/` | Hurl-тести (у `photos.hurl` тестові файли вбудовані в base64) |
 
 ## Запуск
 
@@ -40,12 +43,13 @@ REST API для спільного планування подорожей на 
 1. Запустити лише сервери баз у режимі розробки:
    ```
    copy .env.example .env
-   docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d postgres_00 postgres_01 postgres_02 postgres_03
+   docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d postgres_00 postgres_01 postgres_02 postgres_03 seaweedfs
    ```
 2. Зібрати і запустити застосунок (за замовчуванням читає `mapping.local.json`):
    ```
    mvn package
    set DB_PASSWORD=<пароль з .env>
+   set S3_SECRET_KEY=<ключ з .env>
    java -jar target/traveler-api.jar
    ```
    | Змінна | За замовчуванням |
@@ -55,7 +59,12 @@ REST API для спільного планування подорожей на 
    | `DB_USER` | `traveler` |
    | `DB_PASSWORD` | `change_me` |
    | `DB_POOL_SIZE_PER_SHARD` | `5` |
-3. Перевірка: `http://localhost:4567/health` (у відповіді стан кожної з 16 баз)
+   | `S3_ENDPOINT` | `http://localhost:8333` |
+   | `S3_PUBLIC_ENDPOINT` | `http://localhost:8333` |
+   | `S3_BUCKET` | `traveler-photos` |
+   | `S3_ACCESS_KEY` | `traveler` |
+   | `S3_SECRET_KEY` | `change_me_s3` |
+3. Перевірка: `http://localhost:4567/health` (у відповіді стан кожної з 16 баз і сховища фото)
 
 ## Запуск у Docker
 
@@ -75,7 +84,7 @@ REST API для спільного планування подорожей на 
 | Файл | Призначення |
 |---|---|
 | `Dockerfile` | етап `build` (Maven + JDK 21) збирає jar, етап `runtime` (JRE 21 Alpine) запускає його від користувача без прав root |
-| `docker-compose.yml` | сервіси `postgres_00`..`postgres_03` (по 4 бази на сервер), `web` (застосунок), healthcheck, ліміти ресурсів, іменовані томи |
+| `docker-compose.yml` | сервіси `postgres_00`..`postgres_03` (по 4 бази на сервер), `seaweedfs` (сховище фото, S3 API на порту 8333), `web` (застосунок), healthcheck, ліміти ресурсів, іменовані томи |
 | `docker-compose.dev.yml` | доповнення для розробки: порти серверів 5433–5436 на `127.0.0.1`, детальні логи |
 | `.env.example` | усі змінні оточення з прикладами значень |
 | `.dockerignore` | що не потрапляє в образ |
@@ -130,6 +139,30 @@ docker compose run --rm --no-deps -v ./db/migrations:/scripts:ro web apply-sql /
 | `2` | частина баз не підтвердила `COMMIT PREPARED`; інструмент друкує команди, які треба виконати на цих базах |
 
 Обмеження: команди, які PostgreSQL не виконує всередині транзакції (`CREATE DATABASE`, `VACUUM`, `CREATE INDEX CONCURRENTLY`), через `apply-sql` не застосовуються. Серверам потрібен `max_prepared_transactions > 0` (задано в `docker-compose.yml`).
+
+## Фото подорожей (S3)
+
+Фото локацій зберігаються в об'єктному сховищі з S3 API (SeaweedFS, бакет `traveler-photos`), у базі лише метадані (таблиця `photos` у базі плану). Файл не проходить через сервер застосунку: клієнт отримує підписане посилання і завантажує файл напряму в S3.
+
+| Метод | Шлях | Що робить |
+|---|---|---|
+| `POST` | `/api/locations/{locationId}/photos` | перевіряє тип і розмір, створює запис зі статусом `pending`, повертає посилання на завантаження (201) |
+| `POST` | `/api/photos/{id}/confirm` | перевіряє, що файл є в S3 і відповідає заявленим розміру та формату, ставить статус `uploaded` |
+| `GET` | `/api/locations/{locationId}/photos` | завантажені фото локації з посиланнями на перегляд |
+| `GET` | `/api/photos/{id}` | одне фото |
+| `DELETE` | `/api/photos/{id}` | видаляє запис і файл (204) |
+
+Порядок завантаження:
+1. `POST /api/locations/{locationId}/photos` з тілом `{"content_type": "image/jpeg", "size_bytes": 949}`. Дозволені `image/jpeg`, `image/png`, `image/webp`, до 10 МБ.
+2. `PUT` файлу на `upload_url` з заголовком `Content-Type` з відповіді. Посилання діє 5 хвилин, у підпис входять тип і розмір, тому інший тип або розмір S3 відхилить (403).
+3. `POST /api/photos/{id}/confirm`. Якщо файлу ще немає, відповідь 409. Якщо розмір або перші байти файлу не відповідають заявленому формату, файл видаляється, відповідь 400.
+
+- Посилання на перегляд (`download_url`) підписані й діють 10 хвилин, бакет закритий: без підпису S3 відповідає 403.
+- Id фото має той самий останній символ, що й id локації, тому запис лежить у базі плану і `/api/photos/{id}` одразу знає базу.
+- Видалення локації або плану видаляє і їхні файли в S3.
+- Записи `pending`, які не підтвердили протягом години, раз на 10 хвилин видаляються з усіх баз разом із файлами (`photos.pending-ttl`, `photos.cleanup-interval`).
+- `S3_ENDPOINT` застосунок використовує сам (у Docker `http://seaweedfs:8333`), `S3_PUBLIC_ENDPOINT` вписується в посилання для клієнта (`http://localhost:8333`).
+- Якщо сховище недоступне, запити до фото повертають 503, решта API працює; `/health` показує стан сховища в полі `storage`.
 
 ## Тести
 
