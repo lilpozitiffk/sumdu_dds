@@ -12,17 +12,20 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 import ua.sumdu.traveler.sharding.ShardExecutor;
+import ua.sumdu.traveler.storage.PhotoStorage;
 
 @RestController
 public class HealthController {
 
     private final JdbcClient jdbc;
     private final ShardExecutor shards;
+    private final PhotoStorage storage;
     private final long startedAt = System.currentTimeMillis();
 
-    public HealthController(JdbcClient jdbc, ShardExecutor shards) {
+    public HealthController(JdbcClient jdbc, ShardExecutor shards, PhotoStorage storage) {
         this.jdbc = jdbc;
         this.shards = shards;
+        this.storage = storage;
     }
 
     @GetMapping("/health")
@@ -45,6 +48,7 @@ public class HealthController {
         body.put("timestamp", OffsetDateTime.now(ZoneOffset.UTC));
         body.put("uptime", System.currentTimeMillis() - startedAt);
         body.put("database", database);
+        body.put("storage", Map.of("status", storage.isAvailable() ? "healthy" : "unhealthy"));
         return ResponseEntity.status(dbOk ? HttpStatus.OK : HttpStatus.SERVICE_UNAVAILABLE).body(body);
     }
 

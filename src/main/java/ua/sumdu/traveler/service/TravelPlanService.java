@@ -16,9 +16,11 @@ import ua.sumdu.traveler.error.ValidationException;
 import ua.sumdu.traveler.error.VersionConflictException;
 import ua.sumdu.traveler.model.TravelPlan;
 import ua.sumdu.traveler.repository.LocationRepository;
+import ua.sumdu.traveler.repository.PhotoRepository;
 import ua.sumdu.traveler.repository.TravelPlanRepository;
 import ua.sumdu.traveler.sharding.ShardExecutor;
 import ua.sumdu.traveler.sharding.ShardIds;
+import ua.sumdu.traveler.storage.PhotoStorage;
 
 @Service
 public class TravelPlanService {
@@ -30,11 +32,16 @@ public class TravelPlanService {
     private final TravelPlanRepository plans;
     private final LocationRepository locations;
     private final ShardExecutor shards;
+    private final PhotoRepository photos;
+    private final PhotoStorage storage;
 
-    public TravelPlanService(TravelPlanRepository plans, LocationRepository locations, ShardExecutor shards) {
+    public TravelPlanService(TravelPlanRepository plans, LocationRepository locations, ShardExecutor shards,
+                             PhotoRepository photos, PhotoStorage storage) {
         this.plans = plans;
         this.locations = locations;
         this.shards = shards;
+        this.photos = photos;
+        this.storage = storage;
     }
 
     public List<TravelPlan> list(int page, int limit) {
@@ -107,9 +114,14 @@ public class TravelPlanService {
     }
 
     public void delete(UUID id) {
-        if (!shards.inShard(id, () -> plans.delete(id))) {
-            throw new NotFoundException("Travel plan not found");
-        }
+        List<String> keys = shards.inTransaction(id, () -> {
+            List<String> photoKeys = photos.keysByPlan(id);
+            if (!plans.delete(id)) {
+                throw new NotFoundException("Travel plan not found");
+            }
+            return photoKeys;
+        });
+        storage.deleteQuietly(keys);
     }
 
     private static void checkDates(LocalDate start, LocalDate end) {

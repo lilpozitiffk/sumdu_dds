@@ -2,6 +2,7 @@ package ua.sumdu.traveler.service;
 
 import java.time.OffsetDateTime;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
@@ -14,9 +15,11 @@ import ua.sumdu.traveler.error.ValidationException;
 import ua.sumdu.traveler.error.VersionConflictException;
 import ua.sumdu.traveler.model.Location;
 import ua.sumdu.traveler.repository.LocationRepository;
+import ua.sumdu.traveler.repository.PhotoRepository;
 import ua.sumdu.traveler.repository.TravelPlanRepository;
 import ua.sumdu.traveler.sharding.ShardExecutor;
 import ua.sumdu.traveler.sharding.ShardIds;
+import ua.sumdu.traveler.storage.PhotoStorage;
 
 @Service
 public class LocationService {
@@ -24,11 +27,16 @@ public class LocationService {
     private final LocationRepository locations;
     private final TravelPlanRepository plans;
     private final ShardExecutor shards;
+    private final PhotoRepository photos;
+    private final PhotoStorage storage;
 
-    public LocationService(LocationRepository locations, TravelPlanRepository plans, ShardExecutor shards) {
+    public LocationService(LocationRepository locations, TravelPlanRepository plans, ShardExecutor shards,
+                           PhotoRepository photos, PhotoStorage storage) {
         this.locations = locations;
         this.plans = plans;
         this.shards = shards;
+        this.photos = photos;
+        this.storage = storage;
     }
 
     public Location add(UUID planId, CreateLocationRequest r) {
@@ -101,9 +109,14 @@ public class LocationService {
     }
 
     public void delete(UUID id) {
-        if (!shards.inShard(id, () -> locations.delete(id))) {
-            throw new NotFoundException("Location not found");
-        }
+        List<String> keys = shards.inTransaction(id, () -> {
+            List<String> photoKeys = photos.keysByLocation(id);
+            if (!locations.delete(id)) {
+                throw new NotFoundException("Location not found");
+            }
+            return photoKeys;
+        });
+        storage.deleteQuietly(keys);
     }
 
     private int moveTo(Location current, int requested) {

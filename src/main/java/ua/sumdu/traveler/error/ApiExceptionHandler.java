@@ -21,6 +21,8 @@ import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 import org.springframework.web.servlet.resource.NoResourceFoundException;
 
+import software.amazon.awssdk.core.exception.SdkException;
+
 @RestControllerAdvice
 public class ApiExceptionHandler {
 
@@ -77,6 +79,17 @@ public class ApiExceptionHandler {
         body.put("message", "Reload the resource and apply your changes to the current version");
         body.put("timestamp", now());
         return ResponseEntity.status(HttpStatus.CONFLICT).body(body);
+    }
+
+    @ExceptionHandler(StateConflictException.class)
+    public ResponseEntity<Map<String, Object>> onState(StateConflictException e) {
+        return error(HttpStatus.CONFLICT, "Conflict: " + e.getMessage(), List.of());
+    }
+
+    @ExceptionHandler(SdkException.class)
+    public ResponseEntity<Map<String, Object>> onStorage(SdkException e) {
+        log.error("Photo storage error", e);
+        return error(HttpStatus.SERVICE_UNAVAILABLE, "Photo storage unavailable", List.of());
     }
 
     @ExceptionHandler(DataIntegrityViolationException.class)

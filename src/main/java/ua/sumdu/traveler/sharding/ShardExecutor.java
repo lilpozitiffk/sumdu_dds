@@ -40,6 +40,10 @@ public class ShardExecutor implements DisposableBean {
         return inShard(ShardMapping.keyOf(id), () -> readTx.execute(status -> work.get()));
     }
 
+    public <T> T inTransactionOnKey(String key, Supplier<T> work) {
+        return inShard(key, () -> writeTx.execute(status -> work.get()));
+    }
+
     public <T> Map<String, T> onAllShards(Function<String, T> work) {
         Map<String, Future<T>> futures = new LinkedHashMap<>();
         for (char c : ShardMapping.KEYS.toCharArray()) {
