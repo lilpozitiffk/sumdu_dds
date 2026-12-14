@@ -6,7 +6,6 @@ import java.util.Map;
 import java.util.UUID;
 
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
 
 import ua.sumdu.traveler.api.dto.CreateLocationRequest;
 import ua.sumdu.traveler.api.dto.UpdateLocationRequest;
@@ -16,29 +15,37 @@ import ua.sumdu.traveler.error.VersionConflictException;
 import ua.sumdu.traveler.model.Location;
 import ua.sumdu.traveler.repository.LocationRepository;
 import ua.sumdu.traveler.repository.TravelPlanRepository;
+import ua.sumdu.traveler.sharding.ShardExecutor;
+import ua.sumdu.traveler.sharding.ShardIds;
 
 @Service
 public class LocationService {
 
     private final LocationRepository locations;
     private final TravelPlanRepository plans;
+    private final ShardExecutor shards;
 
-    public LocationService(LocationRepository locations, TravelPlanRepository plans) {
+    public LocationService(LocationRepository locations, TravelPlanRepository plans, ShardExecutor shards) {
         this.locations = locations;
         this.plans = plans;
+        this.shards = shards;
     }
 
-    @Transactional
     public Location add(UUID planId, CreateLocationRequest r) {
         checkTimes(r.getArrivalDate(), r.getDepartureDate());
-        if (!plans.lockForUpdate(planId)) {
-            throw new NotFoundException("Travel plan not found");
-        }
-        return locations.insertNext(planId, r);
+        return shards.inTransaction(planId, () -> {
+            if (!plans.lockForUpdate(planId)) {
+                throw new NotFoundException("Travel plan not found");
+            }
+            return locations.insertNext(ShardIds.newLocationId(planId), planId, r);
+        });
     }
 
-    @Transactional
     public Location update(UUID id, UpdateLocationRequest r) {
+        return shards.inTransaction(id, () -> doUpdate(id, r));
+    }
+
+    private Location doUpdate(UUID id, UpdateLocationRequest r) {
         UUID planId = locations.findPlanId(id).orElseThrow(() -> new NotFoundException("Location not found"));
         if (r.has("visit_order")) {
             plans.lockForUpdate(planId);
@@ -93,9 +100,8 @@ public class LocationService {
         return locations.update(id, columns);
     }
 
-    @Transactional
     public void delete(UUID id) {
-        if (!locations.delete(id)) {
+        if (!shards.inShard(id, () -> locations.delete(id))) {
             throw new NotFoundException("Location not found");
         }
     }

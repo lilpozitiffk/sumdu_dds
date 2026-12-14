@@ -53,12 +53,13 @@ public class TravelPlanRepository {
                 .isPresent();
     }
 
-    public TravelPlan insert(CreatePlanRequest r) {
+    public TravelPlan insert(UUID id, CreatePlanRequest r) {
         return jdbc.sql("""
-                        INSERT INTO travel_plans (title, description, start_date, end_date, budget, currency, is_public)
-                        VALUES (:title, :description, :startDate, :endDate, :budget, :currency, :isPublic)
+                        INSERT INTO travel_plans (id, title, description, start_date, end_date, budget, currency, is_public)
+                        VALUES (:id, :title, :description, :startDate, :endDate, :budget, :currency, :isPublic)
                         RETURNING *
                         """)
+                .param("id", id)
                 .param("title", r.getTitle().trim())
                 .param("description", r.getDescription())
                 .param("startDate", r.getStartDate())

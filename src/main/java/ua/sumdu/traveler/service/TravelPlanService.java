@@ -1,13 +1,13 @@
 package ua.sumdu.traveler.service;
 
 import java.time.LocalDate;
+import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
 
 import ua.sumdu.traveler.api.dto.CreatePlanRequest;
 import ua.sumdu.traveler.api.dto.UpdatePlanRequest;
@@ -17,37 +17,56 @@ import ua.sumdu.traveler.error.VersionConflictException;
 import ua.sumdu.traveler.model.TravelPlan;
 import ua.sumdu.traveler.repository.LocationRepository;
 import ua.sumdu.traveler.repository.TravelPlanRepository;
+import ua.sumdu.traveler.sharding.ShardExecutor;
+import ua.sumdu.traveler.sharding.ShardIds;
 
 @Service
 public class TravelPlanService {
 
+    private static final Comparator<TravelPlan> PAGE_ORDER = Comparator
+            .comparing((TravelPlan p) -> p.updatedAt().toInstant(), Comparator.reverseOrder())
+            .thenComparing(p -> p.id().toString());
+
     private final TravelPlanRepository plans;
     private final LocationRepository locations;
+    private final ShardExecutor shards;
 
-    public TravelPlanService(TravelPlanRepository plans, LocationRepository locations) {
+    public TravelPlanService(TravelPlanRepository plans, LocationRepository locations, ShardExecutor shards) {
         this.plans = plans;
         this.locations = locations;
+        this.shards = shards;
     }
 
     public List<TravelPlan> list(int page, int limit) {
         int safeLimit = Math.max(1, Math.min(limit, 100));
         int safePage = Math.max(1, page);
-        return plans.findPage(safeLimit, (safePage - 1) * safeLimit);
+        int offset = (safePage - 1) * safeLimit;
+        return shards.onAllShards(key -> plans.findPage(offset + safeLimit, 0)).values().stream()
+                .flatMap(List::stream)
+                .sorted(PAGE_ORDER)
+                .skip(offset)
+                .limit(safeLimit)
+                .toList();
     }
 
-    @Transactional(readOnly = true)
     public TravelPlan get(UUID id) {
-        TravelPlan plan = plans.findById(id).orElseThrow(() -> new NotFoundException("Travel plan not found"));
-        return plan.withLocations(locations.findByPlan(id));
+        return shards.inReadOnlyTransaction(id, () -> {
+            TravelPlan plan = plans.findById(id).orElseThrow(() -> new NotFoundException("Travel plan not found"));
+            return plan.withLocations(locations.findByPlan(id));
+        });
     }
 
     public TravelPlan create(CreatePlanRequest r) {
         checkDates(r.getStartDate(), r.getEndDate());
-        return plans.insert(r);
+        UUID id = ShardIds.newPlanId();
+        return shards.inShard(id, () -> plans.insert(id, r));
     }
 
-    @Transactional
     public TravelPlan update(UUID id, UpdatePlanRequest r) {
+        return shards.inTransaction(id, () -> doUpdate(id, r));
+    }
+
+    private TravelPlan doUpdate(UUID id, UpdatePlanRequest r) {
         Map<String, Object> columns = new LinkedHashMap<>();
         if (r.has("title")) {
             if (r.getTitle() == null) {
@@ -88,7 +107,7 @@ public class TravelPlanService {
     }
 
     public void delete(UUID id) {
-        if (!plans.delete(id)) {
+        if (!shards.inShard(id, () -> plans.delete(id))) {
             throw new NotFoundException("Travel plan not found");
         }
     }

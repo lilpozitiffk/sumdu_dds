@@ -45,15 +45,16 @@ public class LocationRepository {
                 .optional();
     }
 
-    public Location insertNext(UUID planId, CreateLocationRequest r) {
+    public Location insertNext(UUID id, UUID planId, CreateLocationRequest r) {
         return jdbc.sql("""
-                        INSERT INTO locations (travel_plan_id, name, address, latitude, longitude, visit_order,
+                        INSERT INTO locations (id, travel_plan_id, name, address, latitude, longitude, visit_order,
                                                arrival_date, departure_date, budget, notes)
-                        VALUES (:planId, :name, :address, :latitude, :longitude,
+                        VALUES (:id, :planId, :name, :address, :latitude, :longitude,
                                 (SELECT COALESCE(MAX(visit_order), 0) + 1 FROM locations WHERE travel_plan_id = :planId),
                                 :arrivalDate, :departureDate, :budget, :notes)
                         RETURNING *
                         """)
+                .param("id", id)
                 .param("planId", planId)
                 .param("name", r.getName().trim())
                 .param("address", r.getAddress())
