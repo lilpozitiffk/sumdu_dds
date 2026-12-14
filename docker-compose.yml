@@ -80,8 +80,6 @@ services:
     environment:
       <<: *replica-environment
       REPLICA_NAME: replica1
-    ports:
-      - "${DB_REPLICA_1_PORT:-55432}:5432"
 
   # PostgreSQL 18 physical streaming replica 2 (hot standby, read only)
   db-replica-2:
@@ -92,8 +90,6 @@ services:
     environment:
       <<: *replica-environment
       REPLICA_NAME: replica2
-    ports:
-      - "${DB_REPLICA_2_PORT:-55433}:5432"
 
   # TravelerAPI Spring Boot application
   web:
@@ -111,7 +107,7 @@ services:
       DB_POOL_SIZE: ${DB_POOL_SIZE:-20}
       JAVA_OPTS: ${JAVA_OPTS:--XX:MaxRAMPercentage=75}
     ports:
-      - "${APP_PORT:-4567}:4567"
+      - "${APP_BIND:-127.0.0.1}:${APP_PORT:-4567}:4567"
     depends_on:
       db:
         condition: service_healthy

@@ -2,7 +2,16 @@ services:
   # Development: database port is published for psql and IntelliJ IDEA
   db:
     ports:
-      - "${DB_PORT:-5433}:5432"
+      - "127.0.0.1:${DB_PORT:-5433}:5432"
+
+  # Development: replica ports are published to check the copied data with psql
+  db-replica-1:
+    ports:
+      - "127.0.0.1:${DB_REPLICA_1_PORT:-55432}:5432"
+
+  db-replica-2:
+    ports:
+      - "127.0.0.1:${DB_REPLICA_2_PORT:-55433}:5432"
 
   # Development: no automatic restart and detailed application logs
   web:
