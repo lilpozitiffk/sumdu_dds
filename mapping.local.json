@@ -1,0 +1,20 @@
+{
+  "shards": {
+    "0": "jdbc:postgresql://localhost:5433/db_0",
+    "1": "jdbc:postgresql://localhost:5433/db_1",
+    "2": "jdbc:postgresql://localhost:5433/db_2",
+    "3": "jdbc:postgresql://localhost:5433/db_3",
+    "4": "jdbc:postgresql://localhost:5434/db_4",
+    "5": "jdbc:postgresql://localhost:5434/db_5",
+    "6": "jdbc:postgresql://localhost:5434/db_6",
+    "7": "jdbc:postgresql://localhost:5434/db_7",
+    "8": "jdbc:postgresql://localhost:5435/db_8",
+    "9": "jdbc:postgresql://localhost:5435/db_9",
+    "a": "jdbc:postgresql://localhost:5435/db_a",
+    "b": "jdbc:postgresql://localhost:5435/db_b",
+    "c": "jdbc:postgresql://localhost:5436/db_c",
+    "d": "jdbc:postgresql://localhost:5436/db_d",
+    "e": "jdbc:postgresql://localhost:5436/db_e",
+    "f": "jdbc:postgresql://localhost:5436/db_f"
+  }
+}

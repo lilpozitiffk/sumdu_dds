@@ -1,17 +1,20 @@
 services:
-  # Development: database port is published for psql and IntelliJ IDEA
-  db:
+  # Development: shard server ports are published for psql, IntelliJ IDEA and the apply-sql CLI
+  postgres_00:
     ports:
-      - "127.0.0.1:${DB_PORT:-5433}:5432"
+      - "127.0.0.1:${SHARD_00_PORT:-5433}:5432"
 
-  # Development: replica ports are published to check the copied data with psql
-  db-replica-1:
+  postgres_01:
     ports:
-      - "127.0.0.1:${DB_REPLICA_1_PORT:-55432}:5432"
+      - "127.0.0.1:${SHARD_01_PORT:-5434}:5432"
 
-  db-replica-2:
+  postgres_02:
     ports:
-      - "127.0.0.1:${DB_REPLICA_2_PORT:-55433}:5432"
+      - "127.0.0.1:${SHARD_02_PORT:-5435}:5432"
+
+  postgres_03:
+    ports:
+      - "127.0.0.1:${SHARD_03_PORT:-5436}:5432"
 
   # Development: no automatic restart and detailed application logs
   web:

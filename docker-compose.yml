@@ -1,34 +1,22 @@
 name: traveler
 
-x-postgres-base: &postgres-base
+x-postgres-shard: &postgres-shard
   image: postgres:18-alpine
   restart: unless-stopped
-  environment:
-    POSTGRES_DB: ${DB_NAME:?set DB_NAME in .env}
+  environment: &shard-environment
+    POSTGRES_DB: postgres
     POSTGRES_USER: ${DB_USER:?set DB_USER in .env}
     POSTGRES_PASSWORD: ${DB_PASSWORD:?set DB_PASSWORD in .env}
-    REPLICATION_USER: ${REPLICATION_USER:?set REPLICATION_USER in .env}
-    REPLICATION_PASSWORD: ${REPLICATION_PASSWORD:?set REPLICATION_PASSWORD in .env}
-    SYNC_STANDBY_NAMES: ${SYNC_STANDBY_NAMES:-}
-    SYNC_COMMIT: ${SYNC_COMMIT:-on}
   command:
     - "postgres"
     - "-c"
     - "listen_addresses=*"
     - "-c"
-    - "wal_level=replica"
-    - "-c"
-    - "max_wal_senders=10"
-    - "-c"
-    - "max_replication_slots=10"
-    - "-c"
-    - "hot_standby=on"
-    - "-c"
-    - "max_slot_wal_keep_size=1GB"
+    - "max_prepared_transactions=${DB_MAX_PREPARED_TRANSACTIONS:-20}"
   networks:
     - backend
   healthcheck:
-    test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+    test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U $${POSTGRES_USER} -d postgres"]
     interval: 10s
     timeout: 5s
     retries: 5
@@ -36,8 +24,8 @@ x-postgres-base: &postgres-base
   deploy:
     resources:
       limits:
-        cpus: "${DB_CPUS:-2.0}"
-        memory: ${DB_MEMORY:-1G}
+        cpus: "${DB_CPUS:-1.0}"
+        memory: ${DB_MEMORY:-512M}
   logging:
     driver: json-file
     options:
@@ -46,50 +34,50 @@ x-postgres-base: &postgres-base
   security_opt:
     - no-new-privileges:true
 
-x-replica-environment: &replica-environment
-  POSTGRES_DB: ${DB_NAME:?set DB_NAME in .env}
-  POSTGRES_USER: ${DB_USER:?set DB_USER in .env}
-  POSTGRES_PASSWORD: ${DB_PASSWORD:?set DB_PASSWORD in .env}
-  REPLICATION_USER: ${REPLICATION_USER:?set REPLICATION_USER in .env}
-  REPLICATION_PASSWORD: ${REPLICATION_PASSWORD:?set REPLICATION_PASSWORD in .env}
-  PRIMARY_HOST: db
-
-x-postgres-replica: &postgres-replica
-  <<: *postgres-base
-  entrypoint: ["bash", "/docker-entrypoint-replications/replica-entrypoint.sh"]
-  depends_on:
-    db:
-      condition: service_healthy
-
 services:
-  # PostgreSQL 18 primary database, the application writes and reads here
-  db:
-    <<: *postgres-base
+  # PostgreSQL 18 shard server 0: databases db_0..db_3
+  postgres_00:
+    <<: *postgres-shard
+    environment:
+      <<: *shard-environment
+      SHARD_DATABASES: "db_0 db_1 db_2 db_3"
     volumes:
-      - pgdata:/var/lib/postgresql
+      - pgdata_00:/var/lib/postgresql
       - ./db/migrations:/docker-entrypoint-migrations:ro
-      - ./db/replications/publisher:/docker-entrypoint-replications:ro
-      - ./db/replications/common:/docker-entrypoint-initdb.d:ro
+      - ./db/sharding:/docker-entrypoint-initdb.d:ro
 
-  # PostgreSQL 18 physical streaming replica 1 (hot standby, read only)
-  db-replica-1:
-    <<: *postgres-replica
-    volumes:
-      - pgdata_replica_1:/var/lib/postgresql
-      - ./db/replications/subscriber:/docker-entrypoint-replications:ro
+  # PostgreSQL 18 shard server 1: databases db_4..db_7
+  postgres_01:
+    <<: *postgres-shard
     environment:
-      <<: *replica-environment
-      REPLICA_NAME: replica1
+      <<: *shard-environment
+      SHARD_DATABASES: "db_4 db_5 db_6 db_7"
+    volumes:
+      - pgdata_01:/var/lib/postgresql
+      - ./db/migrations:/docker-entrypoint-migrations:ro
+      - ./db/sharding:/docker-entrypoint-initdb.d:ro
 
-  # PostgreSQL 18 physical streaming replica 2 (hot standby, read only)
-  db-replica-2:
-    <<: *postgres-replica
-    volumes:
-      - pgdata_replica_2:/var/lib/postgresql
-      - ./db/replications/subscriber:/docker-entrypoint-replications:ro
+  # PostgreSQL 18 shard server 2: databases db_8..db_b
+  postgres_02:
+    <<: *postgres-shard
     environment:
-      <<: *replica-environment
-      REPLICA_NAME: replica2
+      <<: *shard-environment
+      SHARD_DATABASES: "db_8 db_9 db_a db_b"
+    volumes:
+      - pgdata_02:/var/lib/postgresql
+      - ./db/migrations:/docker-entrypoint-migrations:ro
+      - ./db/sharding:/docker-entrypoint-initdb.d:ro
+
+  # PostgreSQL 18 shard server 3: databases db_c..db_f
+  postgres_03:
+    <<: *postgres-shard
+    environment:
+      <<: *shard-environment
+      SHARD_DATABASES: "db_c db_d db_e db_f"
+    volumes:
+      - pgdata_03:/var/lib/postgresql
+      - ./db/migrations:/docker-entrypoint-migrations:ro
+      - ./db/sharding:/docker-entrypoint-initdb.d:ro
 
   # TravelerAPI Spring Boot application
   web:
@@ -101,15 +89,23 @@ services:
     restart: unless-stopped
     environment:
       PORT: 4567
-      DB_URL: jdbc:postgresql://db:5432/${DB_NAME}
+      SHARD_MAPPING: /app/mapping.json
       DB_USER: ${DB_USER}
       DB_PASSWORD: ${DB_PASSWORD}
-      DB_POOL_SIZE: ${DB_POOL_SIZE:-20}
+      DB_POOL_SIZE_PER_SHARD: ${DB_POOL_SIZE_PER_SHARD:-5}
       JAVA_OPTS: ${JAVA_OPTS:--XX:MaxRAMPercentage=75}
+    volumes:
+      - ./mapping.json:/app/mapping.json:ro
     ports:
       - "${APP_BIND:-127.0.0.1}:${APP_PORT:-4567}:4567"
     depends_on:
-      db:
+      postgres_00:
+        condition: service_healthy
+      postgres_01:
+        condition: service_healthy
+      postgres_02:
+        condition: service_healthy
+      postgres_03:
         condition: service_healthy
     networks:
       - backend
@@ -136,9 +132,10 @@ services:
       - no-new-privileges:true
 
 volumes:
-  pgdata:
-  pgdata_replica_1:
-  pgdata_replica_2:
+  pgdata_00:
+  pgdata_01:
+  pgdata_02:
+  pgdata_03:
 
 networks:
   backend:
