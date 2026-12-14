@@ -1,19 +1,21 @@
 package ua.sumdu.traveler.service;
 
-import java.time.LocalDate;
+import java.util.ArrayList;
 import java.util.Comparator;
-import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Map;
 import java.util.UUID;
 
 import org.springframework.stereotype.Service;
 
 import ua.sumdu.traveler.api.dto.CreatePlanRequest;
 import ua.sumdu.traveler.api.dto.UpdatePlanRequest;
+import ua.sumdu.traveler.domain.PlanEvent.TravelPlanUpdated;
+import ua.sumdu.traveler.domain.TravelPlanAggregate;
 import ua.sumdu.traveler.error.NotFoundException;
-import ua.sumdu.traveler.error.ValidationException;
-import ua.sumdu.traveler.error.VersionConflictException;
+import ua.sumdu.traveler.eventstore.EventSerializer;
+import ua.sumdu.traveler.eventstore.EventStore;
+import ua.sumdu.traveler.eventstore.StoredEvent;
+import ua.sumdu.traveler.model.PlanEventView;
 import ua.sumdu.traveler.model.TravelPlan;
 import ua.sumdu.traveler.repository.LocationRepository;
 import ua.sumdu.traveler.repository.PhotoRepository;
@@ -34,14 +36,21 @@ public class TravelPlanService {
     private final ShardExecutor shards;
     private final PhotoRepository photos;
     private final PhotoStorage storage;
+    private final PlanCommands commands;
+    private final EventStore store;
+    private final EventSerializer serializer;
 
     public TravelPlanService(TravelPlanRepository plans, LocationRepository locations, ShardExecutor shards,
-                             PhotoRepository photos, PhotoStorage storage) {
+                             PhotoRepository photos, PhotoStorage storage, PlanCommands commands,
+                             EventStore store, EventSerializer serializer) {
         this.plans = plans;
         this.locations = locations;
         this.shards = shards;
         this.photos = photos;
         this.storage = storage;
+        this.commands = commands;
+        this.store = store;
+        this.serializer = serializer;
     }
 
     public List<TravelPlan> list(int page, int limit) {
@@ -64,69 +73,47 @@ public class TravelPlanService {
     }
 
     public TravelPlan create(CreatePlanRequest r) {
-        checkDates(r.getStartDate(), r.getEndDate());
         UUID id = ShardIds.newPlanId();
-        return shards.inShard(id, () -> plans.insert(id, r));
+        return commands.start(id, TravelPlanAggregate.create(r), () -> read(id));
     }
 
     public TravelPlan update(UUID id, UpdatePlanRequest r) {
-        return shards.inTransaction(id, () -> doUpdate(id, r));
-    }
-
-    private TravelPlan doUpdate(UUID id, UpdatePlanRequest r) {
-        Map<String, Object> columns = new LinkedHashMap<>();
-        if (r.has("title")) {
-            if (r.getTitle() == null) {
-                throw new ValidationException("Title must not be null");
-            }
-            columns.put("title", r.getTitle().trim());
-        }
-        if (r.has("description")) {
-            columns.put("description", r.getDescription());
-        }
-        if (r.has("start_date")) {
-            columns.put("start_date", r.getStartDate());
-        }
-        if (r.has("end_date")) {
-            columns.put("end_date", r.getEndDate());
-        }
-        if (r.has("budget")) {
-            columns.put("budget", r.getBudget());
-        }
-        if (r.has("currency")) {
-            if (r.getCurrency() == null) {
-                throw new ValidationException("Currency must not be null");
-            }
-            columns.put("currency", r.getCurrency());
-        }
-        if (r.has("is_public")) {
-            if (r.getIsPublic() == null) {
-                throw new ValidationException("is_public must not be null");
-            }
-            columns.put("is_public", r.getIsPublic());
-        }
-        checkDates(r.getStartDate(), r.getEndDate());
-
-        return plans.updateIfVersion(id, r.getVersion(), columns).orElseThrow(() -> {
-            Integer current = plans.findVersion(id).orElseThrow(() -> new NotFoundException("Travel plan not found"));
-            return new VersionConflictException("travel plan was modified by another user", current);
-        });
+        TravelPlanUpdated change = TravelPlanAggregate.planUpdate(r);
+        return commands.execute(id, plan -> plan.update(r.getVersion(), change), () -> read(id));
     }
 
     public void delete(UUID id) {
-        List<String> keys = shards.inTransaction(id, () -> {
-            List<String> photoKeys = photos.keysByPlan(id);
-            if (!plans.delete(id)) {
-                throw new NotFoundException("Travel plan not found");
-            }
-            return photoKeys;
-        });
+        List<String> keys = new ArrayList<>();
+        commands.execute(id, plan -> {
+            keys.addAll(photos.keysByPlan(id));
+            return plan.delete();
+        }, () -> null);
         storage.deleteQuietly(keys);
     }
 
-    private static void checkDates(LocalDate start, LocalDate end) {
-        if (start != null && end != null && end.isBefore(start)) {
-            throw new ValidationException("End date must be after start date");
+    public List<PlanEventView> history(UUID id) {
+        List<StoredEvent> events = shards.inReadOnlyTransaction(id, () -> store.load(id));
+        if (events.isEmpty()) {
+            throw new NotFoundException("Travel plan not found");
         }
+        return events.stream()
+                .map(e -> new PlanEventView(e.streamVersion(), e.eventType(), e.occurredAt(), serializer.tree(e.payload())))
+                .toList();
+    }
+
+    public TravelPlan stateAt(UUID id, int version) {
+        List<StoredEvent> events = shards.inReadOnlyTransaction(id, () -> store.load(id, version));
+        if (version < 1 || events.size() < version) {
+            throw new NotFoundException("Travel plan version not found");
+        }
+        TravelPlanAggregate plan = PlanCommands.replay(id, events);
+        if (!plan.exists()) {
+            throw new NotFoundException("Travel plan was deleted at this version");
+        }
+        return plan.toPlanWithLocations();
+    }
+
+    private TravelPlan read(UUID id) {
+        return plans.findById(id).orElseThrow(() -> new NotFoundException("Travel plan not found"));
     }
 }

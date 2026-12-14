@@ -20,6 +20,7 @@ import ua.sumdu.traveler.api.dto.CreateLocationRequest;
 import ua.sumdu.traveler.api.dto.CreatePlanRequest;
 import ua.sumdu.traveler.api.dto.UpdatePlanRequest;
 import ua.sumdu.traveler.model.Location;
+import ua.sumdu.traveler.model.PlanEventView;
 import ua.sumdu.traveler.model.TravelPlan;
 import ua.sumdu.traveler.service.LocationService;
 import ua.sumdu.traveler.service.TravelPlanService;
@@ -62,6 +63,16 @@ public class TravelPlanController {
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void delete(@PathVariable UUID id) {
         plans.delete(id);
+    }
+
+    @GetMapping("/{id}/history")
+    public List<PlanEventView> history(@PathVariable UUID id) {
+        return plans.history(id);
+    }
+
+    @GetMapping("/{id}/history/{version}")
+    public TravelPlan stateAt(@PathVariable UUID id, @PathVariable int version) {
+        return plans.stateAt(id, version);
     }
 
     @PostMapping("/{id}/locations")
