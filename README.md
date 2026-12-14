@@ -2,10 +2,13 @@
 
 REST API для спільного планування подорожей на PostgreSQL. Лише back-end, без GUI та авторизації.
 
+Дані зберігаються за принципом event sourcing: кожна зміна плану записується як подія в журнал, а таблиці `travel_plans` і `locations` будуються з подій (див. розділ «Event sourcing»).
+
 ## Засоби реалізації
 
 - Java 21, Spring Boot 3.5 (Spring Web, Bean Validation)
 - Spring JDBC (`JdbcClient`) з параметризованими SQL-запитами, без ORM
+- Event sourcing: журнал подій у PostgreSQL (`events`, `jsonb`), проєкції для читання
 - PostgreSQL 18, драйвер PostgreSQL JDBC, пул з'єднань HikariCP
 - SeaweedFS (S3-сумісне сховище файлів), AWS SDK for Java v2 (клієнт S3, підписані посилання)
 - Maven
@@ -17,14 +20,17 @@ REST API для спільного планування подорожей на 
 |---|---|
 | `src/main/java/ua/sumdu/traveler/api` | REST-контролери (`/api/travel-plans`, `/api/locations`, `/health`) |
 | `src/main/java/ua/sumdu/traveler/api/dto` | тіла запитів і правила валідації |
-| `src/main/java/ua/sumdu/traveler/service` | бізнес-логіка: оптимістичне блокування, автонумерація, перестановка локацій |
-| `src/main/java/ua/sumdu/traveler/repository` | SQL-запити до `travel_plans` і `locations` |
+| `src/main/java/ua/sumdu/traveler/domain` | агрегат «план з локаціями» і його події: правила, версії, автонумерація, перестановка локацій |
+| `src/main/java/ua/sumdu/traveler/eventstore` | журнал подій: блокування потоку, читання і дописування подій, JSON подій |
+| `src/main/java/ua/sumdu/traveler/projection` | запис таблиць `travel_plans` і `locations` за станом із подій |
+| `src/main/java/ua/sumdu/traveler/service` | сервіси: виконання команд через журнал подій, читання з проєкцій, історія плану |
+| `src/main/java/ua/sumdu/traveler/repository` | читання `travel_plans`, `locations` і `photos` |
 | `src/main/java/ua/sumdu/traveler/model` | об'єкти відповідей API |
 | `src/main/java/ua/sumdu/traveler/error` | винятки та перетворення їх у HTTP-коди 400/404/409/500 |
 | `src/main/java/ua/sumdu/traveler/config` | заголовки безпеки відповідей |
 | `src/main/java/ua/sumdu/traveler/sharding` | шардування: читання `mapping.json`, 16 пулів з'єднань, вибір бази за id |
 | `src/main/java/ua/sumdu/traveler/storage` | робота з S3: клієнт, створення бакета, підписані посилання на завантаження та перегляд фото |
-| `src/main/java/ua/sumdu/traveler/cli` | CLI `apply-sql`: застосування SQL-скрипта до всіх 16 баз |
+| `src/main/java/ua/sumdu/traveler/cli` | CLI `apply-sql` (SQL-скрипт у всі 16 баз) і `rebuild-projections` (перебудова таблиць з подій) |
 | `src/main/resources/application.properties` | порт, шлях до `mapping.json`, пули з'єднань, формат JSON |
 | `mapping.json` | адреси 16 баз усередині мережі Docker |
 | `mapping.local.json` | адреси тих самих баз з ПК (порти 5433–5436 з `docker-compose.dev.yml`) |
@@ -164,11 +170,66 @@ docker compose run --rm --no-deps -v ./db/migrations:/scripts:ro web apply-sql /
 - `S3_ENDPOINT` застосунок використовує сам (у Docker `http://seaweedfs:8333`), `S3_PUBLIC_ENDPOINT` вписується в посилання для клієнта (`http://localhost:8333`).
 - Якщо сховище недоступне, запити до фото повертають 503, решта API працює; `/health` показує стан сховища в полі `storage`.
 
+## Event sourcing
+
+Джерело правди — журнал подій. Потік подій — це один план разом з його локаціями, тому весь потік зберігається в базі плана (див. «Шардування»).
+
+| Таблиця | Що містить |
+|---|---|
+| `event_streams` | голова потоку: id плану і номер останньої події |
+| `events` | події: потік, номер у потоці, тип, дані (`jsonb`), час. Лише додавання: `UPDATE` і `DELETE` забороняє тригер |
+| `travel_plans`, `locations` | проєкції для читання, їх пише лише застосунок за подіями |
+
+| Подія | Коли |
+|---|---|
+| `TravelPlanCreated` | `POST /api/travel-plans` |
+| `TravelPlanUpdated` | `PUT /api/travel-plans/{id}`, у `changed` перелік змінених полів |
+| `TravelPlanDeleted` | `DELETE /api/travel-plans/{id}` |
+| `LocationAdded` | `POST /api/travel-plans/{id}/locations` |
+| `LocationUpdated` | `PUT /api/locations/{id}`, разом зі зміною порядку |
+| `LocationRemoved` | `DELETE /api/locations/{id}` |
+| `TravelPlanImported` | перенесення даних, що були до event sourcing (міграція `005_event_store.sql`) |
+
+Як виконується команда (одна транзакція в базі плана):
+1. Блокується рядок потоку в `event_streams` (`SELECT ... FOR UPDATE`): команди над одним планом виконуються по черзі, над різними паралельно.
+2. Події потоку читаються і програються в агрегат `TravelPlanAggregate`.
+3. Агрегат перевіряє команду (версії плану й локації, дати, порядок) і повертає нові події або помилку 400/404/409.
+4. Події дописуються в `events`, оновлюється `event_streams`; унікальний індекс `(stream_id, stream_version)` не дасть записати дві події з одним номером.
+5. Оновлюються рядки проєкцій, відповідь читається з них.
+
+API для читання не змінився і читає проєкції. Нові запити:
+
+| Метод | Шлях | Що повертає |
+|---|---|---|
+| `GET` | `/api/travel-plans/{id}/history` | усі події плану по порядку; працює і після видалення плану |
+| `GET` | `/api/travel-plans/{id}/history/{version}` | план з локаціями одразу після події з цим номером |
+
+Фото (ЛР7) не входять до потоку: файли в S3, а записи `photos` прив'язані до рядків `locations` і видаляються разом з ними.
+
+## CLI rebuild-projections
+
+Перебудовує `travel_plans` і `locations` з журналу в усіх 16 базах: для кожного потоку програються всі події, і рядки приводяться до отриманого стану. Рядки, які вже збігаються, не змінюються, тому фото на локаціях залишаються.
+
+```
+set DB_PASSWORD=<пароль з .env>
+java -jar target/traveler-api.jar rebuild-projections --check
+java -jar target/traveler-api.jar rebuild-projections
+```
+
+| Параметр або код | Значення |
+|---|---|
+| `--check` | нічого не змінює, лише рахує рядки, що розходяться з журналом |
+| код `0` | проєкції збігаються з журналом (або перебудовані) |
+| код `1` | помилка |
+| код `3` | (`--check`) знайдено розбіжності |
+
 ## Тести
 
 ```
 hurl --test ./tests/ --variables-file ./tests/variables.properties
 ```
+
+`tests/events.hurl` перевіряє журнал: порядок і типи подій, стан після окремих подій, відсутність події при конфлікті версій, історію після видалення плану.
 
 ## Тести продуктивності (k6)
 
