@@ -22,7 +22,9 @@ REST API для спільного планування подорожей на 
 | `src/main/java/ua/sumdu/traveler/error` | винятки та перетворення їх у HTTP-коди 400/404/409/500 |
 | `src/main/java/ua/sumdu/traveler/config` | заголовки безпеки відповідей |
 | `src/main/resources/application.properties` | порт, підключення до БД, формат JSON |
-| `db/` | SQL-скрипти створення бази та схеми |
+| `db/000_create_database.sql` | створення бази для запуску без Docker |
+| `db/migrations/` | SQL-скрипти схеми БД |
+| `db/replications/` | скрипти налаштування реплікації (основний сервер і репліки) |
 | `docs/` | Swagger-документація та схема БД |
 | `tests/` | Hurl-тести |
 
@@ -61,20 +63,46 @@ REST API для спільного планування подорожей на 
    ```
    docker compose up --build
    ```
-   Схема БД створюється автоматично при першому старті (скрипти з `db/` монтуються в `docker-entrypoint-initdb.d`).
+   Схема БД і реплікація налаштовуються автоматично при першому старті (див. розділ «Реплікація»).
 3. Перевірка: `http://localhost:4567/health`
 
 | Файл | Призначення |
 |---|---|
 | `Dockerfile` | етап `build` (Maven + JDK 21) збирає jar, етап `runtime` (JRE 21 Alpine) запускає його від користувача без прав root |
-| `docker-compose.yml` | сервіси `db` (PostgreSQL 18) і `web` (застосунок), healthcheck, ліміти ресурсів, іменований том `pgdata` |
-| `docker-compose.dev.yml` | доповнення для розробки: порт БД 5433 назовні, детальні логи |
+| `docker-compose.yml` | сервіси `db` (основний PostgreSQL 18), `db-replica-1` і `db-replica-2` (репліки), `web` (застосунок), healthcheck, ліміти ресурсів, іменовані томи |
+| `docker-compose.dev.yml` | доповнення для розробки: порти БД 5433, 55432, 55433 на `127.0.0.1`, детальні логи |
 | `.env.example` | усі змінні оточення з прикладами значень |
 | `.dockerignore` | що не потрапляє в образ |
 
 Режим розробки:
 ```
 docker compose -f docker-compose.yml -f docker-compose.dev.yml up --build
+```
+
+## Реплікація
+
+Фізична потокова реплікація PostgreSQL: основний сервер `db` і дві репліки в режимі hot standby (лише читання). Застосунок працює тільки з `db`.
+
+- При першому старті `db/replications/common/500_orchestrate.sh` застосовує `db/migrations/`, потім скрипти з `db/replications/publisher/`: користувач реплікації, правила `pg_hba.conf`, режим синхронної реплікації.
+- Репліка стартує через `db/replications/subscriber/replica-entrypoint.sh`: якщо її том порожній, копіює дані основного сервера (`pg_basebackup`) зі своїм слотом реплікації, далі отримує WAL-журнал.
+- Логін і пароль користувача реплікації задаються в `.env` (`REPLICATION_USER`, `REPLICATION_PASSWORD`).
+- Синхронна реплікація: `SYNC_STANDBY_NAMES=ANY 1 (replica1, replica2)` — COMMIT чекає підтвердження хоча б від однієї репліки. Порожнє значення вмикає асинхронний режим. Значення застосовується при створенні бази; на працюючій базі:
+  ```
+  ALTER SYSTEM SET synchronous_standby_names = ''; SELECT pg_reload_conf();
+  ```
+- Назовні відкрито лише порт застосунку на `127.0.0.1`. Порти баз відкриває тільки `docker-compose.dev.yml`, `pg_hba.conf` пускає лише з мережі Docker (`samenet`).
+
+Скрипти ініціалізації виконуються лише на порожніх томах. Щоб перестворити все з нуля:
+```
+docker compose down -v
+docker compose up --build
+```
+
+Перевірка (режим розробки):
+```
+psql -h 127.0.0.1 -p 5433 -U traveler -d traveler -c "select application_name, state, sync_state from pg_stat_replication"
+psql -h 127.0.0.1 -p 55432 -U traveler -d traveler -c "select count(*) from travel_plans"
+psql -h 127.0.0.1 -p 55433 -U traveler -d traveler -c "select count(*) from travel_plans"
 ```
 
 ## Тести
