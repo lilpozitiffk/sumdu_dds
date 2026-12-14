@@ -1,12 +1,19 @@
 package ua.sumdu.traveler;
 
+import java.util.Arrays;
+
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
+
+import ua.sumdu.traveler.cli.ApplySqlTool;
 
 @SpringBootApplication
 public class TravelerApplication {
 
     public static void main(String[] args) {
+        if (args.length > 0 && ApplySqlTool.COMMAND.equals(args[0])) {
+            System.exit(new ApplySqlTool(System.out, System.err).run(Arrays.copyOfRange(args, 1, args.length)));
+        }
         SpringApplication.run(TravelerApplication.class, args);
     }
 }
