@@ -10,6 +10,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import ua.sumdu.traveler.api.dto.CreateLocationRequest;
 import ua.sumdu.traveler.api.dto.UpdateLocationRequest;
+import ua.sumdu.traveler.cache.PlanCache;
 import ua.sumdu.traveler.error.NotFoundException;
 import ua.sumdu.traveler.error.ValidationException;
 import ua.sumdu.traveler.error.VersionConflictException;
@@ -22,10 +23,12 @@ public class LocationService {
 
     private final LocationRepository locations;
     private final TravelPlanRepository plans;
+    private final PlanCache cache;
 
-    public LocationService(LocationRepository locations, TravelPlanRepository plans) {
+    public LocationService(LocationRepository locations, TravelPlanRepository plans, PlanCache cache) {
         this.locations = locations;
         this.plans = plans;
+        this.cache = cache;
     }
 
     @Transactional
@@ -34,12 +37,14 @@ public class LocationService {
         if (!plans.lockForUpdate(planId)) {
             throw new NotFoundException("Travel plan not found");
         }
+        cache.invalidate(planId);
         return locations.insertNext(planId, r);
     }
 
     @Transactional
     public Location update(UUID id, UpdateLocationRequest r) {
         UUID planId = locations.findPlanId(id).orElseThrow(() -> new NotFoundException("Location not found"));
+        cache.invalidate(planId);
         if (r.has("visit_order")) {
             plans.lockForUpdate(planId);
         }
@@ -95,6 +100,7 @@ public class LocationService {
 
     @Transactional
     public void delete(UUID id) {
+        locations.findPlanId(id).ifPresent(cache::invalidate);
         if (!locations.delete(id)) {
             throw new NotFoundException("Location not found");
         }

@@ -11,14 +11,18 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RestController;
 
+import ua.sumdu.traveler.cache.PlanCache;
+
 @RestController
 public class HealthController {
 
     private final JdbcClient jdbc;
+    private final PlanCache cache;
     private final long startedAt = System.currentTimeMillis();
 
-    public HealthController(JdbcClient jdbc) {
+    public HealthController(JdbcClient jdbc, PlanCache cache) {
         this.jdbc = jdbc;
+        this.cache = cache;
     }
 
     @GetMapping("/health")
@@ -44,6 +48,7 @@ public class HealthController {
         body.put("timestamp", OffsetDateTime.now(ZoneOffset.UTC));
         body.put("uptime", System.currentTimeMillis() - startedAt);
         body.put("database", database);
+        body.put("plan_cache", cache.stats());
         return ResponseEntity.status(dbOk ? HttpStatus.OK : HttpStatus.SERVICE_UNAVAILABLE).body(body);
     }
 }
