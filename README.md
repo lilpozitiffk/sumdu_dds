@@ -108,7 +108,7 @@ run-test-grafana.bat load
 і рахуються метрикою `traveler_db_conflicts_total`.
 Тест конкурентного запису в кілька спільних планів:
 ```
-run-test-grafana.bat isolation -e USERS=50 -e DURATION=2m
+run-test-grafana.bat isolation -e "USERS=50" -e "DURATION=2m"
 ```
 
 ### LRU-кеш планів
@@ -116,7 +116,7 @@ run-test-grafana.bat isolation -e USERS=50 -e DURATION=2m
 `GET /api/travel-plans/{id}` читає план з LRU-кешу в пам'яті процесу (`LinkedHashMap` з порядком доступу).
 Розмір задається змінною `PLAN_CACHE_SIZE` (100 за замовчуванням, `0` вимикає кеш). Запис кешується лише тоді, коли поки йшло читання з БД
 не було інвалідації цього плану. Будь-яка зміна плану або його локацій видаляє запис одразу і ще раз після завершення транзакції.
-Статистика кешу видно в `/health` (`plan_cache`). Тест читання популярних планів з перевіркою свіжості даних після оновлення:
+Статистику кешу видно в `/health` (`plan_cache`). Тест читання популярних планів з перевіркою свіжості даних після оновлення:
 ```
-run-test-grafana.bat cache -e USERS=100 -e DURATION=3m
+run-test-grafana.bat cache -e "USERS=100" -e "DURATION=3m"
 ```
