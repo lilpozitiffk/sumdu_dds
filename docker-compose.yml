@@ -13,6 +13,12 @@ x-postgres-shard: &postgres-shard
     - "listen_addresses=*"
     - "-c"
     - "max_prepared_transactions=${DB_MAX_PREPARED_TRANSACTIONS:-20}"
+    - "-c"
+    - "wal_level=logical"
+    - "-c"
+    - "max_replication_slots=20"
+    - "-c"
+    - "max_wal_senders=20"
   networks:
     - backend
   healthcheck:
@@ -41,6 +47,7 @@ services:
     environment:
       <<: *shard-environment
       SHARD_DATABASES: "db_0 db_1 db_2 db_3"
+      REGISTRY_ROLE: primary
     volumes:
       - pgdata_00:/var/lib/postgresql
       - ./db/migrations:/docker-entrypoint-migrations:ro
@@ -52,10 +59,16 @@ services:
     environment:
       <<: *shard-environment
       SHARD_DATABASES: "db_4 db_5 db_6 db_7"
+      REGISTRY_ROLE: replica
+      REGISTRY_PRIMARY: postgres_00
+      REGISTRY_NODE: postgres_01
     volumes:
       - pgdata_01:/var/lib/postgresql
       - ./db/migrations:/docker-entrypoint-migrations:ro
       - ./db/sharding:/docker-entrypoint-initdb.d:ro
+    depends_on:
+      postgres_00:
+        condition: service_healthy
 
   # PostgreSQL 18 shard server 2: databases db_8..db_b
   postgres_02:
@@ -63,10 +76,16 @@ services:
     environment:
       <<: *shard-environment
       SHARD_DATABASES: "db_8 db_9 db_a db_b"
+      REGISTRY_ROLE: replica
+      REGISTRY_PRIMARY: postgres_00
+      REGISTRY_NODE: postgres_02
     volumes:
       - pgdata_02:/var/lib/postgresql
       - ./db/migrations:/docker-entrypoint-migrations:ro
       - ./db/sharding:/docker-entrypoint-initdb.d:ro
+    depends_on:
+      postgres_00:
+        condition: service_healthy
 
   # PostgreSQL 18 shard server 3: databases db_c..db_f
   postgres_03:
@@ -74,10 +93,16 @@ services:
     environment:
       <<: *shard-environment
       SHARD_DATABASES: "db_c db_d db_e db_f"
+      REGISTRY_ROLE: replica
+      REGISTRY_PRIMARY: postgres_00
+      REGISTRY_NODE: postgres_03
     volumes:
       - pgdata_03:/var/lib/postgresql
       - ./db/migrations:/docker-entrypoint-migrations:ro
       - ./db/sharding:/docker-entrypoint-initdb.d:ro
+    depends_on:
+      postgres_00:
+        condition: service_healthy
 
   # TravelerAPI Spring Boot application
   web:
@@ -90,6 +115,8 @@ services:
     environment:
       PORT: 4567
       SHARD_MAPPING: /app/mapping.json
+      SHARD_REGISTRY_URLS: ${SHARD_REGISTRY_URLS:-jdbc:postgresql://postgres_00:5432/registry,jdbc:postgresql://postgres_01:5432/registry,jdbc:postgresql://postgres_02:5432/registry,jdbc:postgresql://postgres_03:5432/registry}
+      SHARD_REGISTRY_REFRESH_MS: ${SHARD_REGISTRY_REFRESH_MS:-15000}
       DB_USER: ${DB_USER}
       DB_PASSWORD: ${DB_PASSWORD}
       DB_POOL_SIZE_PER_SHARD: ${DB_POOL_SIZE_PER_SHARD:-5}

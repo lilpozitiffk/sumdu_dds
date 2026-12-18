@@ -11,6 +11,7 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RestController;
 
+import ua.sumdu.traveler.sharding.ShardDirectory;
 import ua.sumdu.traveler.sharding.ShardExecutor;
 
 @RestController
@@ -18,11 +19,13 @@ public class HealthController {
 
     private final JdbcClient jdbc;
     private final ShardExecutor shards;
+    private final ShardDirectory directory;
     private final long startedAt = System.currentTimeMillis();
 
-    public HealthController(JdbcClient jdbc, ShardExecutor shards) {
+    public HealthController(JdbcClient jdbc, ShardExecutor shards, ShardDirectory directory) {
         this.jdbc = jdbc;
         this.shards = shards;
+        this.directory = directory;
     }
 
     @GetMapping("/health")
@@ -39,6 +42,7 @@ public class HealthController {
         database.put("status", dbOk ? "healthy" : "unhealthy");
         database.put("response_time", dbMs);
         database.put("shards", shardStatus);
+        database.put("mapping", directory.describe());
 
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("status", dbOk ? "healthy" : "unhealthy");
