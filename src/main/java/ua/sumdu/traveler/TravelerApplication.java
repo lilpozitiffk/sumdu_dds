@@ -6,6 +6,7 @@ import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
 
 import ua.sumdu.traveler.cli.ApplySqlTool;
+import ua.sumdu.traveler.cli.RebalanceTool;
 
 @SpringBootApplication
 public class TravelerApplication {
@@ -13,6 +14,9 @@ public class TravelerApplication {
     public static void main(String[] args) {
         if (args.length > 0 && ApplySqlTool.COMMAND.equals(args[0])) {
             System.exit(new ApplySqlTool(System.out, System.err).run(Arrays.copyOfRange(args, 1, args.length)));
+        }
+        if (args.length > 0 && RebalanceTool.COMMAND.equals(args[0])) {
+            System.exit(new RebalanceTool(System.out, System.err).run(Arrays.copyOfRange(args, 1, args.length)));
         }
         SpringApplication.run(TravelerApplication.class, args);
     }

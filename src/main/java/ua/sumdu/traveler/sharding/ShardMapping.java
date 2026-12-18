@@ -11,8 +11,6 @@ import java.util.UUID;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.databind.SerializationFeature;
-import com.fasterxml.jackson.databind.node.ObjectNode;
 
 public final class ShardMapping {
 
@@ -100,12 +98,15 @@ public final class ShardMapping {
     }
 
     public void save(Path file) {
-        ObjectMapper json = new ObjectMapper().enable(SerializationFeature.INDENT_OUTPUT);
-        ObjectNode root = json.createObjectNode();
-        ObjectNode shards = root.putObject("shards");
-        urls.forEach(shards::put);
+        StringBuilder json = new StringBuilder("{\n  \"shards\": {\n");
+        int i = 0;
+        for (Map.Entry<String, String> e : urls.entrySet()) {
+            json.append("    \"").append(e.getKey()).append("\": \"").append(e.getValue()).append('"')
+                    .append(++i < urls.size() ? ",\n" : "\n");
+        }
+        json.append("  }\n}\n");
         try {
-            Files.writeString(file, json.writeValueAsString(root) + System.lineSeparator());
+            Files.writeString(file, json);
         } catch (IOException e) {
             throw new UncheckedIOException("Cannot write shard mapping " + file.toAbsolutePath(), e);
         }

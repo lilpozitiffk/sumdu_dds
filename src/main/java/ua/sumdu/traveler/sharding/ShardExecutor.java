@@ -10,6 +10,8 @@ import java.util.concurrent.Future;
 import java.util.function.Function;
 import java.util.function.Supplier;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.DisposableBean;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -18,11 +20,15 @@ import org.springframework.transaction.support.TransactionTemplate;
 @Component
 public class ShardExecutor implements DisposableBean {
 
+    private static final Logger log = LoggerFactory.getLogger(ShardExecutor.class);
+
+    private final ShardDirectory directory;
     private final TransactionTemplate writeTx;
     private final TransactionTemplate readTx;
     private final ExecutorService fanOut = Executors.newVirtualThreadPerTaskExecutor();
 
-    public ShardExecutor(PlatformTransactionManager transactionManager) {
+    public ShardExecutor(PlatformTransactionManager transactionManager, ShardDirectory directory) {
+        this.directory = directory;
         this.writeTx = new TransactionTemplate(transactionManager);
         this.readTx = new TransactionTemplate(transactionManager);
         this.readTx.setReadOnly(true);
@@ -53,7 +59,25 @@ public class ShardExecutor implements DisposableBean {
         return results;
     }
 
-    private static <T> T inShard(String key, Supplier<T> work) {
+    private <T> T inShard(String key, Supplier<T> work) {
+        try {
+            return runIn(key, work);
+        } catch (RuntimeException e) {
+            if (!ShardMoved.isSignal(e)) {
+                throw e;
+            }
+            log.info("db_{} is not available on its server ({}), reloading shard mapping", key, e.getMessage());
+            try {
+                directory.refresh();
+            } catch (RuntimeException refreshError) {
+                e.addSuppressed(refreshError);
+                throw e;
+            }
+            return runIn(key, work);
+        }
+    }
+
+    private static <T> T runIn(String key, Supplier<T> work) {
         String previous = ShardContext.set(key);
         try {
             return work.get();
