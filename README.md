@@ -83,3 +83,40 @@ run-test.bat endurance
 1. **Одночасне оновлення плану.** Оптимістичне блокування: `UPDATE ... SET version = version + 1 WHERE id = ? AND version = ?`. Якщо змінено 0 рядків, сервер повертає 409 з актуальною версією.
 2. **Однаковий порядковий номер локації.** Додавання локації блокує рядок плану (`SELECT ... FOR UPDATE`), тому `MAX(visit_order) + 1` рахується по черзі. Унікальний індекс `(travel_plan_id, visit_order)` гарантує відсутність дублів на рівні БД.
 3. **Одночасне оновлення локації.** Кожна локація має власну версію (`locations.version`), `PUT /api/locations/{id}` вимагає `version` і повертає 409 при конфлікті. Оновлюються лише передані поля.
+
+## Додаткові завдання ЛР2
+
+### Метрики в Grafana
+
+Застосунок віддає метрики Micrometer на `/actuator/prometheus` (HTTP-запити з гістограмами, HikariCP, JVM, конфлікти транзакцій, LRU-кеш).
+k6 надсилає свої метрики в Prometheus через remote write. Grafana з готовим дашбордом піднімається окремим docker compose:
+```
+cd monitoring
+docker compose up -d
+```
+Prometheus: `http://localhost:9090`, Grafana: `http://localhost:3000` (дашборд «TravelerAPI: k6 та застосунок» відкривається на головній сторінці).
+Тести з експортом метрик (з папки `tests/performance-tests`):
+```
+run-test-grafana.bat smoke
+run-test-grafana.bat load
+```
+
+### Рівень ізоляції транзакцій
+
+Рівень задається змінною `DB_ISOLATION` (`TRANSACTION_READ_COMMITTED` за замовчуванням, `TRANSACTION_REPEATABLE_READ`, `TRANSACTION_SERIALIZABLE`).
+Поточний рівень видно в `/health` (`database.isolation`). Помилки серіалізації PostgreSQL (SQLSTATE 40001, 40P01) повертаються як `409 Conflict`
+і рахуються метрикою `traveler_db_conflicts_total`.
+Тест конкурентного запису в кілька спільних планів:
+```
+run-test-grafana.bat isolation -e USERS=50 -e DURATION=2m
+```
+
+### LRU-кеш планів
+
+`GET /api/travel-plans/{id}` читає план з LRU-кешу в пам'яті процесу (`LinkedHashMap` з порядком доступу).
+Розмір задається змінною `PLAN_CACHE_SIZE` (100 за замовчуванням, `0` вимикає кеш). Запис кешується лише тоді, коли поки йшло читання з БД
+не було інвалідації цього плану. Будь-яка зміна плану або його локацій видаляє запис одразу і ще раз після завершення транзакції.
+Статистика кешу видно в `/health` (`plan_cache`). Тест читання популярних планів з перевіркою свіжості даних після оновлення:
+```
+run-test-grafana.bat cache -e USERS=100 -e DURATION=3m
+```
