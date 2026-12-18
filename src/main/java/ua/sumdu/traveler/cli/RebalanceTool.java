@@ -97,7 +97,8 @@ public class RebalanceTool {
                 lockedAt = System.nanoTime();
                 Map<String, String> expected = checksums(lock, tables);
                 waitSameData(targetDb, tables, expected, o.timeoutSeconds());
-                out.println("   data is identical: " + expected.keySet());
+                expected.forEach((table, sum) -> out.printf("   %s: %s rows, md5 %s, identical on both servers%n",
+                        table, sum.substring(0, sum.indexOf(':')), sum.substring(sum.indexOf(':') + 1)));
 
                 out.println("4. Switching " + target + "/" + db + " from replica to master");
                 copySequences(lock, targetDb);
