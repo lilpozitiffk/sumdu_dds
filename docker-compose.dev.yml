@@ -18,3 +18,8 @@ services:
     restart: "no"
     environment:
       LOGGING_LEVEL_UA_SUMDU: DEBUG
+
+  # Development: PgCat port is published for psql (admin console: database pgcat)
+  pgcat:
+    ports:
+      - "127.0.0.1:${PGCAT_PORT:-6432}:6432"

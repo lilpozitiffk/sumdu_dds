@@ -91,6 +91,46 @@ services:
       <<: *replica-environment
       REPLICA_NAME: replica2
 
+  # PgCat pooler: writes go to the primary, reads are balanced between the replicas
+  pgcat:
+    image: ghcr.io/postgresml/pgcat:v1.2.0
+    restart: unless-stopped
+    entrypoint: ["sh", "/etc/pgcat/start-pgcat.sh"]
+    environment:
+      DB_NAME: ${DB_NAME}
+      DB_USER: ${DB_USER}
+      DB_PASSWORD: ${DB_PASSWORD}
+      PGCAT_ADMIN_USER: ${PGCAT_ADMIN_USER:?set PGCAT_ADMIN_USER in .env}
+      PGCAT_ADMIN_PASSWORD: ${PGCAT_ADMIN_PASSWORD:?set PGCAT_ADMIN_PASSWORD in .env}
+      PGCAT_POOL_SIZE: ${PGCAT_POOL_SIZE:-20}
+      PGCAT_PRIMARY_READS: ${PGCAT_PRIMARY_READS:-false}
+      RUST_LOG: info
+    volumes:
+      - ./pgcat/pgcat.toml.template:/etc/pgcat/pgcat.toml.template:ro
+      - ./pgcat/start-pgcat.sh:/etc/pgcat/start-pgcat.sh:ro
+    depends_on:
+      db:
+        condition: service_healthy
+      db-replica-1:
+        condition: service_healthy
+      db-replica-2:
+        condition: service_healthy
+    networks:
+      - backend
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -p 6432 -U $${DB_USER} -d $${DB_NAME}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    security_opt:
+      - no-new-privileges:true
+
   # TravelerAPI Spring Boot application
   web:
     build:
@@ -101,7 +141,7 @@ services:
     restart: unless-stopped
     environment:
       PORT: 4567
-      DB_URL: jdbc:postgresql://db:5432/${DB_NAME}
+      DB_URL: jdbc:postgresql://${DB_HOST:-pgcat}:${DB_HOST_PORT:-6432}/${DB_NAME}?prepareThreshold=0
       DB_USER: ${DB_USER}
       DB_PASSWORD: ${DB_PASSWORD}
       DB_POOL_SIZE: ${DB_POOL_SIZE:-20}
@@ -110,6 +150,8 @@ services:
       - "${APP_BIND:-127.0.0.1}:${APP_PORT:-4567}:4567"
     depends_on:
       db:
+        condition: service_healthy
+      pgcat:
         condition: service_healthy
     networks:
       - backend

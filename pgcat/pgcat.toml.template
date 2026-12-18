@@ -1,0 +1,39 @@
+[general]
+host = "0.0.0.0"
+port = 6432
+enable_prometheus_exporter = true
+prometheus_exporter_port = 9930
+connect_timeout = 3000
+idle_timeout = 30000
+healthcheck_timeout = 1000
+healthcheck_delay = 10000
+ban_time = 30
+log_client_connections = false
+log_client_disconnections = false
+worker_threads = 4
+admin_username = "__PGCAT_ADMIN_USER__"
+admin_password = "__PGCAT_ADMIN_PASSWORD__"
+
+[pools.__DB_NAME__]
+pool_mode = "transaction"
+load_balancing_mode = "loc"
+default_role = "any"
+query_parser_enabled = true
+query_parser_read_write_splitting = true
+primary_reads_enabled = __PGCAT_PRIMARY_READS__
+prepared_statements_cache_size = 500
+
+[pools.__DB_NAME__.users.0]
+username = "__DB_USER__"
+password = "__DB_PASSWORD__"
+pool_size = __PGCAT_POOL_SIZE__
+min_pool_size = 2
+statement_timeout = 0
+
+[pools.__DB_NAME__.shards.0]
+database = "__DB_NAME__"
+servers = [
+  ["db", 5432, "primary"],
+  ["db-replica-1", 5432, "replica"],
+  ["db-replica-2", 5432, "replica"],
+]
