@@ -25,8 +25,10 @@ public class HealthController {
     public ResponseEntity<Map<String, Object>> health() {
         long t0 = System.nanoTime();
         boolean dbOk;
+        String isolation = null;
         try {
-            dbOk = Integer.valueOf(1).equals(jdbc.sql("SELECT 1").query(Integer.class).single());
+            isolation = jdbc.sql("SHOW transaction_isolation").query(String.class).single();
+            dbOk = isolation != null;
         } catch (RuntimeException e) {
             dbOk = false;
         }
@@ -35,6 +37,7 @@ public class HealthController {
         Map<String, Object> database = new LinkedHashMap<>();
         database.put("status", dbOk ? "healthy" : "unhealthy");
         database.put("response_time", dbMs);
+        database.put("isolation", isolation);
 
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("status", dbOk ? "healthy" : "unhealthy");
