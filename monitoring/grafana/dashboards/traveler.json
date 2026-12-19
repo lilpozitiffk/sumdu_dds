@@ -116,7 +116,7 @@
     {
       "id": 3,
       "type": "timeseries",
-      "title": "k6: час відповіді p95 та avg",
+      "title": "k6: час відповіді p95 та avg (вікно 30 с)",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -129,7 +129,7 @@
       },
       "fieldConfig": {
         "defaults": {
-          "unit": "ms",
+          "unit": "s",
           "custom": {
             "lineWidth": 2,
             "fillOpacity": 10
@@ -149,8 +149,8 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "max by (type) (k6_http_req_duration_p95{type!=\"\"})",
-          "legendFormat": "p95 {{type}}",
+          "expr": "histogram_quantile(0.95, sum(rate(k6_http_req_duration_seconds[30s])))",
+          "legendFormat": "p95 усі запити",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
@@ -158,7 +158,16 @@
         },
         {
           "refId": "B",
-          "expr": "avg(k6_http_req_duration_avg)",
+          "expr": "histogram_quantile(0.95, sum by (type) (rate(k6_http_req_duration_seconds{type!=\"\"}[30s])))",
+          "legendFormat": "p95 {{type}}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        },
+        {
+          "refId": "C",
+          "expr": "histogram_avg(sum(rate(k6_http_req_duration_seconds[30s])))",
           "legendFormat": "avg",
           "datasource": {
             "type": "prometheus",
