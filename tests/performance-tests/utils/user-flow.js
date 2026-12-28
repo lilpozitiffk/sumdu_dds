@@ -1,5 +1,6 @@
 import { group } from 'k6';
 import { THINK_TIME } from '../config/endpoints.js';
+import { THINK } from '../config/think.js';
 import {
   checkHealth,
   listTravelPlans,
@@ -15,11 +16,16 @@ import {
   generateLocationWithDates,
   generateTravelPlanUpdate,
 } from './data-generator.js';
+import {
+  collaborativeSession,
+  setupSharedPlans,
+  teardownSharedPlans,
+} from './shared-plans.js';
 
-const SCALE = Number(__ENV.THINK_SCALE || 1);
+export { setupSharedPlans, teardownSharedPlans };
 
 function pause() {
-  thinkTime(THINK_TIME.MIN * SCALE, THINK_TIME.MAX * SCALE);
+  thinkTime(THINK_TIME.MIN * THINK.scale, THINK_TIME.MAX * THINK.scale);
 }
 
 export function browseSession() {
@@ -74,12 +80,18 @@ export function planningSession() {
   });
 }
 
-export function userSession() {
+const BROWSE_SHARE = Number(__ENV.BROWSE_SHARE || 0.6);
+const SHARED_EDIT_SHARE = Number(__ENV.SHARED_EDIT_SHARE || 0.15);
+
+export function userSession(data) {
   if (Math.random() < 0.1) {
     checkHealth();
   }
-  if (Math.random() < 0.7) {
+  const roll = Math.random();
+  if (roll < BROWSE_SHARE) {
     browseSession();
+  } else if (roll < BROWSE_SHARE + SHARED_EDIT_SHARE) {
+    collaborativeSession(data);
   } else {
     planningSession();
   }
