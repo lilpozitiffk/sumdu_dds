@@ -9,6 +9,7 @@ import org.springframework.stereotype.Service;
 
 import ua.sumdu.traveler.api.dto.CreatePlanRequest;
 import ua.sumdu.traveler.api.dto.UpdatePlanRequest;
+import ua.sumdu.traveler.cache.PlanCache;
 import ua.sumdu.traveler.domain.PlanEvent.TravelPlanUpdated;
 import ua.sumdu.traveler.domain.TravelPlanAggregate;
 import ua.sumdu.traveler.error.NotFoundException;
@@ -39,10 +40,11 @@ public class TravelPlanService {
     private final PlanCommands commands;
     private final EventStore store;
     private final EventSerializer serializer;
+    private final PlanCache cache;
 
     public TravelPlanService(TravelPlanRepository plans, LocationRepository locations, ShardExecutor shards,
                              PhotoRepository photos, PhotoStorage storage, PlanCommands commands,
-                             EventStore store, EventSerializer serializer) {
+                             EventStore store, EventSerializer serializer, PlanCache cache) {
         this.plans = plans;
         this.locations = locations;
         this.shards = shards;
@@ -51,6 +53,7 @@ public class TravelPlanService {
         this.commands = commands;
         this.store = store;
         this.serializer = serializer;
+        this.cache = cache;
     }
 
     public List<TravelPlan> list(int page, int limit) {
@@ -66,10 +69,10 @@ public class TravelPlanService {
     }
 
     public TravelPlan get(UUID id) {
-        return shards.inReadOnlyTransaction(id, () -> {
+        return cache.get(id, () -> shards.inReadOnlyTransaction(id, () -> {
             TravelPlan plan = plans.findById(id).orElseThrow(() -> new NotFoundException("Travel plan not found"));
-            return plan.withLocations(locations.findByPlan(id));
-        });
+            return plan.withLocations(List.copyOf(locations.findByPlan(id)));
+        }));
     }
 
     public TravelPlan create(CreatePlanRequest r) {

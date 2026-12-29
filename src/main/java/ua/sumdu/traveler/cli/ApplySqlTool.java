@@ -14,6 +14,7 @@ import java.util.List;
 import java.util.Map;
 
 import ua.sumdu.traveler.sharding.ShardMapping;
+import ua.sumdu.traveler.sharding.ShardRegistry;
 
 public class ApplySqlTool {
 
@@ -40,7 +41,10 @@ public class ApplySqlTool {
         ShardMapping mapping;
         String sql;
         try {
-            mapping = ShardMapping.load(options.mapping());
+            ShardRegistry registry = new ShardRegistry(System.getenv("SHARD_REGISTRY_URLS"), options.mapping(),
+                    options.user(), options.password());
+            mapping = registry.read();
+            out.println("Shard mapping from " + registry.lastSource());
             sql = Files.readString(options.script());
         } catch (RuntimeException | IOException e) {
             err.println("Cannot start: " + e.getMessage());

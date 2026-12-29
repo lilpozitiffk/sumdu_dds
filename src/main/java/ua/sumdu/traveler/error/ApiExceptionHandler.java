@@ -9,6 +9,7 @@ import java.sql.SQLException;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.dao.ConcurrencyFailureException;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -22,11 +23,19 @@ import org.springframework.web.method.annotation.MethodArgumentTypeMismatchExcep
 import org.springframework.web.servlet.resource.NoResourceFoundException;
 
 import software.amazon.awssdk.core.exception.SdkException;
+import io.micrometer.core.instrument.Counter;
+import io.micrometer.core.instrument.MeterRegistry;
 
 @RestControllerAdvice
 public class ApiExceptionHandler {
 
     private static final Logger log = LoggerFactory.getLogger(ApiExceptionHandler.class);
+
+    private final MeterRegistry meters;
+
+    public ApiExceptionHandler(MeterRegistry meters) {
+        this.meters = meters;
+    }
 
     @ExceptionHandler(MethodArgumentNotValidException.class)
     public ResponseEntity<Map<String, Object>> onBeanValidation(MethodArgumentNotValidException e) {
@@ -92,10 +101,16 @@ public class ApiExceptionHandler {
         return error(HttpStatus.SERVICE_UNAVAILABLE, "Photo storage unavailable", List.of());
     }
 
+    @ExceptionHandler(ConcurrencyFailureException.class)
+    public ResponseEntity<Map<String, Object>> onConcurrency(ConcurrencyFailureException e) {
+        return serializationConflict(sqlState(e));
+    }
+
     @ExceptionHandler(DataIntegrityViolationException.class)
     public ResponseEntity<Map<String, Object>> onIntegrity(DataIntegrityViolationException e) {
         String state = sqlState(e);
         if ("23505".equals(state)) {
+            countConflict(state);
             Map<String, Object> body = new LinkedHashMap<>();
             body.put("error", "Conflict: data was modified concurrently, retry the request");
             body.put("timestamp", now());
@@ -110,8 +125,27 @@ public class ApiExceptionHandler {
 
     @ExceptionHandler(Exception.class)
     public ResponseEntity<Map<String, Object>> onAny(Exception e) {
+        String state = sqlState(e);
+        if ("40001".equals(state) || "40P01".equals(state)) {
+            return serializationConflict(state);
+        }
         log.error("Unhandled error", e);
         return error(HttpStatus.INTERNAL_SERVER_ERROR, "Internal server error", List.of());
+    }
+
+    private ResponseEntity<Map<String, Object>> serializationConflict(String state) {
+        countConflict(state == null ? "40001" : state);
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("error", "Conflict: transaction could not be serialized, retry the request");
+        body.put("timestamp", now());
+        return ResponseEntity.status(HttpStatus.CONFLICT).body(body);
+    }
+
+    private void countConflict(String state) {
+        Counter.builder("traveler.db.conflicts")
+                .tag("sqlstate", state)
+                .register(meters)
+                .increment();
     }
 
     private static String sqlState(Throwable e) {

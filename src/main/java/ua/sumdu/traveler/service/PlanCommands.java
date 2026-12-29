@@ -10,6 +10,7 @@ import java.util.function.Supplier;
 
 import org.springframework.stereotype.Component;
 
+import ua.sumdu.traveler.cache.PlanCache;
 import ua.sumdu.traveler.domain.PlanEvent;
 import ua.sumdu.traveler.domain.TravelPlanAggregate;
 import ua.sumdu.traveler.error.NotFoundException;
@@ -24,11 +25,13 @@ public class PlanCommands {
     private final ShardExecutor shards;
     private final EventStore store;
     private final PlanProjector projector;
+    private final PlanCache cache;
 
-    public PlanCommands(ShardExecutor shards, EventStore store, PlanProjector projector) {
+    public PlanCommands(ShardExecutor shards, EventStore store, PlanProjector projector, PlanCache cache) {
         this.shards = shards;
         this.store = store;
         this.projector = projector;
+        this.cache = cache;
     }
 
     public <T> T start(UUID planId, List<PlanEvent> events, Supplier<T> result) {
@@ -68,6 +71,7 @@ public class PlanCommands {
         for (PlanEvent e : events) {
             plan.apply(e, now);
         }
+        cache.invalidate(plan.id());
         store.append(plan.id(), expectedVersion, events, now);
         projector.project(plan);
     }
