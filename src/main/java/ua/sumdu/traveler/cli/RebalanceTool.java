@@ -260,7 +260,7 @@ public class RebalanceTool {
 
     private void copySequences(Connection sourceDb, Connection targetDb) throws SQLException {
         List<String> seqs = list(sourceDb, "SELECT format('SELECT setval(%L, %s, %s)', quote_ident(schemaname) || '.' || quote_ident(sequencename), "
-                + "coalesce(last_value, start_value), last_value IS NOT NULL) FROM pg_sequences WHERE schemaname = 'public'");
+                + "coalesce(last_value, start_value), (last_value IS NOT NULL)::text) FROM pg_sequences WHERE schemaname = 'public'");
         for (String setval : seqs) {
             exec(targetDb, setval);
         }
