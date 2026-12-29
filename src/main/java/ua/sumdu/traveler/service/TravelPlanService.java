@@ -7,9 +7,12 @@ import java.util.Map;
 import java.util.UUID;
 
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import ua.sumdu.traveler.api.dto.CreatePlanRequest;
+import ua.sumdu.traveler.cache.PlanCache;
 import ua.sumdu.traveler.api.dto.UpdatePlanRequest;
 import ua.sumdu.traveler.error.NotFoundException;
 import ua.sumdu.traveler.error.ValidationException;
@@ -23,10 +26,16 @@ public class TravelPlanService {
 
     private final TravelPlanRepository plans;
     private final LocationRepository locations;
+    private final PlanCache cache;
+    private final TransactionTemplate readOnly;
 
-    public TravelPlanService(TravelPlanRepository plans, LocationRepository locations) {
+    public TravelPlanService(TravelPlanRepository plans, LocationRepository locations, PlanCache cache,
+                             PlatformTransactionManager transactions) {
         this.plans = plans;
         this.locations = locations;
+        this.cache = cache;
+        this.readOnly = new TransactionTemplate(transactions);
+        this.readOnly.setReadOnly(true);
     }
 
     public List<TravelPlan> list(int page, int limit) {
@@ -35,10 +44,13 @@ public class TravelPlanService {
         return plans.findPage(safeLimit, (safePage - 1) * safeLimit);
     }
 
-    @Transactional(readOnly = true)
     public TravelPlan get(UUID id) {
+        return cache.get(id, () -> readOnly.execute(status -> load(id)));
+    }
+
+    private TravelPlan load(UUID id) {
         TravelPlan plan = plans.findById(id).orElseThrow(() -> new NotFoundException("Travel plan not found"));
-        return plan.withLocations(locations.findByPlan(id));
+        return plan.withLocations(List.copyOf(locations.findByPlan(id)));
     }
 
     public TravelPlan create(CreatePlanRequest r) {
@@ -81,13 +93,16 @@ public class TravelPlanService {
         }
         checkDates(r.getStartDate(), r.getEndDate());
 
+        cache.invalidate(id);
         return plans.updateIfVersion(id, r.getVersion(), columns).orElseThrow(() -> {
             Integer current = plans.findVersion(id).orElseThrow(() -> new NotFoundException("Travel plan not found"));
             return new VersionConflictException("travel plan was modified by another user", current);
         });
     }
 
+    @Transactional
     public void delete(UUID id) {
+        cache.invalidate(id);
         if (!plans.delete(id)) {
             throw new NotFoundException("Travel plan not found");
         }
