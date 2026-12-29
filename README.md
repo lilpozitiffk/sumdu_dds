@@ -75,7 +75,7 @@ REST API для спільного планування подорожей на 
 | Файл | Призначення |
 |---|---|
 | `Dockerfile` | етап `build` (Maven + JDK 21) збирає jar, етап `runtime` (JRE 21 Alpine) запускає його від користувача без прав root |
-| `docker-compose.yml` | сервіси `postgres_00`..`postgres_03` (по 4 бази на сервер), `web` (застосунок), healthcheck, ліміти ресурсів, іменовані томи |
+| `docker-compose.yml` | сервіси `postgres_00`..`postgres_03` (по 4 бази на сервер), `pgcat_00`..`pgcat_03` (пулер перед кожним сервером), `web` (застосунок), healthcheck, ліміти ресурсів, іменовані томи |
 | `docker-compose.dev.yml` | доповнення для розробки: порти серверів 5433–5436 на `127.0.0.1`, детальні логи |
 | `.env.example` | усі змінні оточення з прикладами значень |
 | `.dockerignore` | що не потрапляє в образ |
@@ -248,25 +248,26 @@ run-test-grafana.bat isolation -e "USERS=50" -e "DURATION=2m"
 run-test-grafana.bat cache -e "USERS=100" -e "DURATION=3m"
 ```
 
-## PgCat (додаткове завдання)
+## PgCat перед серверами шардів
 
-Застосунок підключається до PostgreSQL через пулер PgCat (`pgcat`, порт 6432), а не напряму до `db`.
-PgCat розбирає кожен запит: запити на зміну та транзакції йдуть на `db` (primary), окремі `SELECT` поза транзакцією
-балансуються між `db-replica-1` і `db-replica-2` (режим `loc`, найменше зайнятих з'єднань). Конфігурація: `pgcat/pgcat.toml.template`,
-паролі підставляються зі змінних оточення скриптом `pgcat/start-pgcat.sh`.
+Пулер PgCat з ЛР4 залишено і в шардованій версії. Перед кожним сервером працює власний PgCat (`pgcat_00`..`pgcat_03`, порт 6432 у мережі Docker).
+У кожному PgCat описано пули для всіх 16 баз `db_0`..`db_f`, але всі вони ведуть на свій сервер (`SHARD_HOST`). Тому після переносу бази CLI `rebalance`
+PgCat не треба перенастроювати: застосунок просто переходить до PgCat нового сервера.
+
+- Реєстр і `mapping.json` зберігають прямі адреси серверів (`postgres_NN:5432`), ними користуються CLI `apply-sql` і `rebalance` (логічна реплікація, двофазний коміт).
+- Застосунок перетворює адресу сервера на адресу його PgCat за змінною `SHARD_POOLERS` (`postgres_00=pgcat_00:6432,...`) і додає `prepareThreshold=0`,
+  бо в режимі пулу `transaction` наступна транзакція може потрапити на інше серверне з'єднання. Порожнє значення `SHARD_POOLERS=` вмикає прямі підключення для порівняння.
+- Коли базу перенесено, PgCat старого сервера відповідає помилкою `58000` (немає доступного сервера), застосунок сприймає її як ознаку переїзду, перечитує реєстр і повторює запит.
+- У `/health` поле `database.mapping.servers` показує сервер кожної бази, а `database.mapping.connections` адресу, через яку йде підключення.
 
 | Змінна | Значення |
 |---|---|
-| `DB_HOST`, `DB_HOST_PORT` | куди підключається застосунок: `pgcat:6432` (за замовчуванням) або `db:5432` для порівняння без пулера |
 | `PGCAT_ADMIN_USER`, `PGCAT_ADMIN_PASSWORD` | адмін-консоль PgCat (база `pgcat`) |
-| `PGCAT_POOL_SIZE` | з'єднань PgCat до кожного сервера |
-| `PGCAT_PRIMARY_READS` | чи читати також з primary (`false`) |
+| `PGCAT_POOL_SIZE` | з'єднань PgCat до сервера для кожної бази (5) |
+| `SHARD_POOLERS` | відповідність сервер = PgCat для застосунку |
 
-JDBC-драйвер працює з параметром `prepareThreshold=0`: у режимі пулу `transaction` наступна транзакція може потрапити
-на інше серверне з'єднання, де іменованого prepared statement немає.
-
-Перевірка розподілу запитів (з `docker-compose.dev.yml` порт PgCat відкритий на 127.0.0.1):
+Конфігурація: `pgcat/pgcat-shard.toml.template` (загальні налаштування) і `pgcat/start-pgcat-shard.sh` (додає пули баз і підставляє паролі).
+Статистика пулів одного PgCat:
 ```
-psql -h 127.0.0.1 -p 6432 -U pgcat_admin -d pgcat -c "SHOW SERVERS"
-psql -h 127.0.0.1 -p 6432 -U pgcat_admin -d pgcat -c "SHOW POOLS"
+docker compose exec pgcat_01 sh -c 'PGPASSWORD=$PGCAT_ADMIN_PASSWORD psql -h 127.0.0.1 -p 6432 -U $PGCAT_ADMIN_USER -d pgcat -c "SHOW POOLS"'
 ```
