@@ -16,6 +16,7 @@ import ua.sumdu.traveler.eventstore.EventStore;
 import ua.sumdu.traveler.projection.PlanProjector;
 import ua.sumdu.traveler.service.PlanCommands;
 import ua.sumdu.traveler.sharding.ShardMapping;
+import ua.sumdu.traveler.sharding.ShardRegistry;
 
 public class RebuildProjectionsTool {
 
@@ -34,7 +35,10 @@ public class RebuildProjectionsTool {
         ShardMapping mapping;
         try {
             options = Options.parse(args);
-            mapping = ShardMapping.load(options.mapping());
+            ShardRegistry registry = new ShardRegistry(System.getenv("SHARD_REGISTRY_URLS"), options.mapping(),
+                    options.user(), options.password());
+            mapping = registry.read();
+            out.println("Shard mapping from " + registry.lastSource());
         } catch (RuntimeException e) {
             err.println(e.getMessage());
             err.println("Usage: rebuild-projections [--check] [--mapping FILE] [--user NAME]   (password from DB_PASSWORD)");
