@@ -40,6 +40,38 @@ x-postgres-shard: &postgres-shard
   security_opt:
     - no-new-privileges:true
 
+
+x-pgcat-shard: &pgcat-shard
+  image: ghcr.io/postgresml/pgcat:v1.2.0
+  restart: unless-stopped
+  entrypoint: ["sh", "/etc/pgcat/start-pgcat-shard.sh"]
+  volumes:
+    - ./pgcat/pgcat-shard.toml.template:/etc/pgcat/pgcat-shard.toml.template:ro
+    - ./pgcat/start-pgcat-shard.sh:/etc/pgcat/start-pgcat-shard.sh:ro
+  networks:
+    - backend
+  healthcheck:
+    test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -p 6432"]
+    interval: 10s
+    timeout: 5s
+    retries: 5
+    start_period: 10s
+  logging:
+    driver: json-file
+    options:
+      max-size: "10m"
+      max-file: "3"
+  security_opt:
+    - no-new-privileges:true
+
+x-pgcat-environment: &pgcat-environment
+  DB_USER: ${DB_USER:?set DB_USER in .env}
+  DB_PASSWORD: ${DB_PASSWORD:?set DB_PASSWORD in .env}
+  PGCAT_ADMIN_USER: ${PGCAT_ADMIN_USER:?set PGCAT_ADMIN_USER in .env}
+  PGCAT_ADMIN_PASSWORD: ${PGCAT_ADMIN_PASSWORD:?set PGCAT_ADMIN_PASSWORD in .env}
+  PGCAT_POOL_SIZE: ${PGCAT_POOL_SIZE:-5}
+  RUST_LOG: info
+
 services:
   # PostgreSQL 18 shard server 0: databases db_0..db_3
   postgres_00:
@@ -105,6 +137,42 @@ services:
         condition: service_healthy
 
   # TravelerAPI Spring Boot application
+  pgcat_00:
+    <<: *pgcat-shard
+    environment:
+      <<: *pgcat-environment
+      SHARD_HOST: postgres_00
+    depends_on:
+      postgres_00:
+        condition: service_healthy
+
+  pgcat_01:
+    <<: *pgcat-shard
+    environment:
+      <<: *pgcat-environment
+      SHARD_HOST: postgres_01
+    depends_on:
+      postgres_01:
+        condition: service_healthy
+
+  pgcat_02:
+    <<: *pgcat-shard
+    environment:
+      <<: *pgcat-environment
+      SHARD_HOST: postgres_02
+    depends_on:
+      postgres_02:
+        condition: service_healthy
+
+  pgcat_03:
+    <<: *pgcat-shard
+    environment:
+      <<: *pgcat-environment
+      SHARD_HOST: postgres_03
+    depends_on:
+      postgres_03:
+        condition: service_healthy
+
   web:
     build:
       context: .
@@ -120,6 +188,9 @@ services:
       DB_USER: ${DB_USER}
       DB_PASSWORD: ${DB_PASSWORD}
       DB_POOL_SIZE_PER_SHARD: ${DB_POOL_SIZE_PER_SHARD:-5}
+      DB_ISOLATION: ${DB_ISOLATION:-TRANSACTION_READ_COMMITTED}
+      PLAN_CACHE_SIZE: ${PLAN_CACHE_SIZE:-100}
+      SHARD_POOLERS: ${SHARD_POOLERS-postgres_00=pgcat_00:6432,postgres_01=pgcat_01:6432,postgres_02=pgcat_02:6432,postgres_03=pgcat_03:6432}
       JAVA_OPTS: ${JAVA_OPTS:--XX:MaxRAMPercentage=75}
     volumes:
       - ./mapping.json:/app/mapping.json:ro
@@ -133,6 +204,14 @@ services:
       postgres_02:
         condition: service_healthy
       postgres_03:
+        condition: service_healthy
+      pgcat_00:
+        condition: service_healthy
+      pgcat_01:
+        condition: service_healthy
+      pgcat_02:
+        condition: service_healthy
+      pgcat_03:
         condition: service_healthy
     networks:
       - backend

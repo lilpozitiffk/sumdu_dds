@@ -47,12 +47,16 @@ public class ShardDirectory implements DisposableBean {
         d.put("loaded_at", loadedAt);
         d.put("reloads", reloads);
         Map<String, String> servers = new LinkedHashMap<>();
+        Map<String, String> via = new LinkedHashMap<>();
         for (char c : ShardMapping.KEYS.toCharArray()) {
             String key = String.valueOf(c);
             String url = routing.url(key);
+            String connect = routing.connectUrl(key);
             servers.put("db_" + key, url == null ? null : ShardMapping.host(url));
+            via.put("db_" + key, connect == null ? null : ShardMapping.host(connect) + ":" + ShardMapping.port(connect));
         }
         d.put("servers", servers);
+        d.put("connections", via);
         return d;
     }
 

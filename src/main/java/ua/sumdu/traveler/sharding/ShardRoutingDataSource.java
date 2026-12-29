@@ -20,22 +20,25 @@ import io.micrometer.core.instrument.MeterRegistry;
 public class ShardRoutingDataSource extends AbstractRoutingDataSource implements DisposableBean {
 
     private final Map<String, HikariDataSource> pools = new ConcurrentHashMap<>();
+    private final Map<String, String> sources = new ConcurrentHashMap<>();
     private final String username;
     private final String password;
     private final int poolSize;
     private final long timeout;
     private final String isolation;
     private final MeterRegistry meters;
+    private final ShardPoolers poolers;
     private final ScheduledExecutorService closer = Executors.newSingleThreadScheduledExecutor();
 
     public ShardRoutingDataSource(ShardMapping mapping, String username, String password, int poolSize, long timeout,
-                                  String isolation, MeterRegistry meters) {
+                                  String isolation, MeterRegistry meters, ShardPoolers poolers) {
         this.username = username;
         this.password = password;
         this.poolSize = poolSize;
         this.timeout = timeout;
         this.isolation = isolation;
         this.meters = meters;
+        this.poolers = poolers;
         mapping.urls().forEach((key, url) -> pools.put(key, create(key, url)));
         setTargetDataSources(Map.copyOf(pools));
         setLenientFallback(false);
@@ -65,7 +68,7 @@ public class ShardRoutingDataSource extends AbstractRoutingDataSource implements
         Map<String, String> changed = new LinkedHashMap<>();
         mapping.urls().forEach((key, url) -> {
             HikariDataSource current = pools.get(key);
-            if (current != null && current.getJdbcUrl().equals(url)) {
+            if (current != null && current.getJdbcUrl().equals(poolers.route(url))) {
                 return;
             }
             pools.put(key, create(key, url));
@@ -79,6 +82,10 @@ public class ShardRoutingDataSource extends AbstractRoutingDataSource implements
     }
 
     public String url(String key) {
+        return sources.get(key);
+    }
+
+    public String connectUrl(String key) {
         HikariDataSource pool = pools.get(key);
         return pool == null ? null : pool.getJdbcUrl();
     }
@@ -86,7 +93,8 @@ public class ShardRoutingDataSource extends AbstractRoutingDataSource implements
     private HikariDataSource create(String key, String url) {
         HikariConfig config = new HikariConfig();
         config.setPoolName("shard-" + key + "-" + ShardMapping.host(url));
-        config.setJdbcUrl(url);
+        config.setJdbcUrl(poolers.route(url));
+        sources.put(key, url);
         config.setUsername(username);
         config.setPassword(password);
         config.setMaximumPoolSize(poolSize);

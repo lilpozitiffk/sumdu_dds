@@ -5,7 +5,7 @@ import java.util.Set;
 
 public final class ShardMoved {
 
-    private static final Set<String> SIGNALS = Set.of("57P01", "55000", "3D000", "08006", "08003");
+    private static final Set<String> SIGNALS = Set.of("57P01", "55000", "3D000", "08006", "08003", "58000");
 
     private ShardMoved() {
     }

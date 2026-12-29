@@ -26,8 +26,10 @@ public class ShardConfig {
                                              @Value("${shard.pool-size-per-shard}") int poolSize,
                                              @Value("${shard.connection-timeout-ms}") long timeout,
                                              @Value("${shard.isolation}") String isolation,
+                                             @Value("${shard.poolers}") String poolers,
                                              MeterRegistry meters) {
-        return new ShardRoutingDataSource(registry.read(), username, password, poolSize, timeout, isolation, meters);
+        return new ShardRoutingDataSource(registry.read(), username, password, poolSize, timeout, isolation, meters,
+                ShardPoolers.parse(poolers));
     }
 
     @Bean
