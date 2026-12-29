@@ -134,6 +134,7 @@ cd monitoring
 docker compose up -d
 ```
 Prometheus: `http://localhost:9090`, Grafana: `http://localhost:3000` (дашборд «TravelerAPI: k6 та застосунок» відкривається на головній сторінці).
+Застосунок у Docker публікує порт 4567 на ПК, тому Prometheus так само збирає метрики з `host.docker.internal:4567`. Рівень ізоляції і розмір кешу передаються в контейнер `web` через `.env` (`DB_ISOLATION`, `PLAN_CACHE_SIZE`).
 Тести з експортом метрик (з папки `tests/performance-tests`):
 ```
 run-test-grafana.bat smoke
