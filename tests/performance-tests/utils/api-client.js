@@ -30,6 +30,7 @@ function makeRequest(method, url, body = null, expectedStatuses = [200], operati
     tags: {
       type: operationType,
       endpoint: url.replace(/\/[0-9a-f-]{36}/g, '/:id'),
+      name: `${method} ${url.replace(/\/[0-9a-f-]{36}/g, '/:id')}`,
     },
     responseCallback: http.expectedStatuses(...statuses),
   };
