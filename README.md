@@ -30,7 +30,7 @@ REST API для спільного планування подорожей на 
 | `src/main/java/ua/sumdu/traveler/config` | заголовки безпеки відповідей |
 | `src/main/java/ua/sumdu/traveler/sharding` | шардування: читання `mapping.json`, 16 пулів з'єднань, вибір бази за id |
 | `src/main/java/ua/sumdu/traveler/storage` | робота з S3: клієнт, створення бакета, підписані посилання на завантаження та перегляд фото |
-| `src/main/java/ua/sumdu/traveler/cli` | CLI `apply-sql` (SQL-скрипт у всі 16 баз) і `rebuild-projections` (перебудова таблиць з подій) |
+| `src/main/java/ua/sumdu/traveler/cli` | CLI `apply-sql` (SQL-скрипт у всі 16 баз), `rebalance` (перенесення бази на інший сервер) і `rebuild-projections` (перебудова таблиць з подій) |
 | `src/main/resources/application.properties` | порт, шлях до `mapping.json`, пули з'єднань, формат JSON |
 | `mapping.json` | адреси 16 баз усередині мережі Docker |
 | `mapping.local.json` | адреси тих самих баз з ПК (порти 5433–5436 з `docker-compose.dev.yml`) |
@@ -241,7 +241,7 @@ API для читання не змінився і читає проєкції. 
 
 ## CLI rebuild-projections
 
-Перебудовує `travel_plans` і `locations` з журналу в усіх 16 базах: для кожного потоку програються всі події, і рядки приводяться до отриманого стану. Рядки, які вже збігаються, не змінюються, тому фото на локаціях залишаються.
+Перебудовує `travel_plans` і `locations` з журналу в усіх 16 базах: для кожного потоку програються всі події, і рядки приводяться до отриманого стану. Рядки, які вже збігаються, не змінюються, тому фото на локаціях залишаються. Розміщення баз CLI бере з реєстру сховищ (`SHARD_REGISTRY_URLS`), а якщо реєстр недоступний, з `mapping.json`, тому після `rebalance` перебудова йде на нові сервери.
 
 ```
 set DB_PASSWORD=<пароль з .env>
