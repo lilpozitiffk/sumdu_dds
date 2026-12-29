@@ -6,6 +6,8 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
+import io.micrometer.core.instrument.MeterRegistry;
+
 @Configuration
 public class ShardConfig {
 
@@ -22,8 +24,10 @@ public class ShardConfig {
                                              @Value("${shard.username}") String username,
                                              @Value("${shard.password}") String password,
                                              @Value("${shard.pool-size-per-shard}") int poolSize,
-                                             @Value("${shard.connection-timeout-ms}") long timeout) {
-        return new ShardRoutingDataSource(registry.read(), username, password, poolSize, timeout);
+                                             @Value("${shard.connection-timeout-ms}") long timeout,
+                                             @Value("${shard.isolation}") String isolation,
+                                             MeterRegistry meters) {
+        return new ShardRoutingDataSource(registry.read(), username, password, poolSize, timeout, isolation, meters);
     }
 
     @Bean

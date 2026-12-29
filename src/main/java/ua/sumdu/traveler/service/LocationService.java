@@ -9,6 +9,7 @@ import org.springframework.stereotype.Service;
 
 import ua.sumdu.traveler.api.dto.CreateLocationRequest;
 import ua.sumdu.traveler.api.dto.UpdateLocationRequest;
+import ua.sumdu.traveler.cache.PlanCache;
 import ua.sumdu.traveler.error.NotFoundException;
 import ua.sumdu.traveler.error.ValidationException;
 import ua.sumdu.traveler.error.VersionConflictException;
@@ -24,11 +25,14 @@ public class LocationService {
     private final LocationRepository locations;
     private final TravelPlanRepository plans;
     private final ShardExecutor shards;
+    private final PlanCache cache;
 
-    public LocationService(LocationRepository locations, TravelPlanRepository plans, ShardExecutor shards) {
+    public LocationService(LocationRepository locations, TravelPlanRepository plans, ShardExecutor shards,
+                           PlanCache cache) {
         this.locations = locations;
         this.plans = plans;
         this.shards = shards;
+        this.cache = cache;
     }
 
     public Location add(UUID planId, CreateLocationRequest r) {
@@ -37,6 +41,7 @@ public class LocationService {
             if (!plans.lockForUpdate(planId)) {
                 throw new NotFoundException("Travel plan not found");
             }
+            cache.invalidate(planId);
             return locations.insertNext(ShardIds.newLocationId(planId), planId, r);
         });
     }
@@ -47,6 +52,7 @@ public class LocationService {
 
     private Location doUpdate(UUID id, UpdateLocationRequest r) {
         UUID planId = locations.findPlanId(id).orElseThrow(() -> new NotFoundException("Location not found"));
+        cache.invalidate(planId);
         if (r.has("visit_order")) {
             plans.lockForUpdate(planId);
         }
@@ -101,7 +107,10 @@ public class LocationService {
     }
 
     public void delete(UUID id) {
-        if (!shards.inShard(id, () -> locations.delete(id))) {
+        if (!shards.inShard(id, () -> {
+            locations.findPlanId(id).ifPresent(cache::invalidate);
+            return locations.delete(id);
+        })) {
             throw new NotFoundException("Location not found");
         }
     }

@@ -10,6 +10,7 @@ import java.util.UUID;
 import org.springframework.stereotype.Service;
 
 import ua.sumdu.traveler.api.dto.CreatePlanRequest;
+import ua.sumdu.traveler.cache.PlanCache;
 import ua.sumdu.traveler.api.dto.UpdatePlanRequest;
 import ua.sumdu.traveler.error.NotFoundException;
 import ua.sumdu.traveler.error.ValidationException;
@@ -30,11 +31,14 @@ public class TravelPlanService {
     private final TravelPlanRepository plans;
     private final LocationRepository locations;
     private final ShardExecutor shards;
+    private final PlanCache cache;
 
-    public TravelPlanService(TravelPlanRepository plans, LocationRepository locations, ShardExecutor shards) {
+    public TravelPlanService(TravelPlanRepository plans, LocationRepository locations, ShardExecutor shards,
+                             PlanCache cache) {
         this.plans = plans;
         this.locations = locations;
         this.shards = shards;
+        this.cache = cache;
     }
 
     public List<TravelPlan> list(int page, int limit) {
@@ -50,10 +54,12 @@ public class TravelPlanService {
     }
 
     public TravelPlan get(UUID id) {
-        return shards.inReadOnlyTransaction(id, () -> {
-            TravelPlan plan = plans.findById(id).orElseThrow(() -> new NotFoundException("Travel plan not found"));
-            return plan.withLocations(locations.findByPlan(id));
-        });
+        return cache.get(id, () -> shards.inReadOnlyTransaction(id, () -> load(id)));
+    }
+
+    private TravelPlan load(UUID id) {
+        TravelPlan plan = plans.findById(id).orElseThrow(() -> new NotFoundException("Travel plan not found"));
+        return plan.withLocations(List.copyOf(locations.findByPlan(id)));
     }
 
     public TravelPlan create(CreatePlanRequest r) {
@@ -100,6 +106,7 @@ public class TravelPlanService {
         }
         checkDates(r.getStartDate(), r.getEndDate());
 
+        cache.invalidate(id);
         return plans.updateIfVersion(id, r.getVersion(), columns).orElseThrow(() -> {
             Integer current = plans.findVersion(id).orElseThrow(() -> new NotFoundException("Travel plan not found"));
             return new VersionConflictException("travel plan was modified by another user", current);
@@ -107,6 +114,7 @@ public class TravelPlanService {
     }
 
     public void delete(UUID id) {
+        cache.invalidate(id);
         if (!shards.inShard(id, () -> plans.delete(id))) {
             throw new NotFoundException("Travel plan not found");
         }

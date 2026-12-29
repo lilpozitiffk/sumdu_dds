@@ -15,6 +15,8 @@ import org.springframework.jdbc.datasource.lookup.AbstractRoutingDataSource;
 import com.zaxxer.hikari.HikariConfig;
 import com.zaxxer.hikari.HikariDataSource;
 
+import io.micrometer.core.instrument.MeterRegistry;
+
 public class ShardRoutingDataSource extends AbstractRoutingDataSource implements DisposableBean {
 
     private final Map<String, HikariDataSource> pools = new ConcurrentHashMap<>();
@@ -22,13 +24,18 @@ public class ShardRoutingDataSource extends AbstractRoutingDataSource implements
     private final String password;
     private final int poolSize;
     private final long timeout;
+    private final String isolation;
+    private final MeterRegistry meters;
     private final ScheduledExecutorService closer = Executors.newSingleThreadScheduledExecutor();
 
-    public ShardRoutingDataSource(ShardMapping mapping, String username, String password, int poolSize, long timeout) {
+    public ShardRoutingDataSource(ShardMapping mapping, String username, String password, int poolSize, long timeout,
+                                  String isolation, MeterRegistry meters) {
         this.username = username;
         this.password = password;
         this.poolSize = poolSize;
         this.timeout = timeout;
+        this.isolation = isolation;
+        this.meters = meters;
         mapping.urls().forEach((key, url) -> pools.put(key, create(key, url)));
         setTargetDataSources(Map.copyOf(pools));
         setLenientFallback(false);
@@ -86,6 +93,8 @@ public class ShardRoutingDataSource extends AbstractRoutingDataSource implements
         config.setMinimumIdle(1);
         config.setConnectionTimeout(timeout);
         config.setInitializationFailTimeout(-1);
+        config.setTransactionIsolation(isolation);
+        config.setMetricRegistry(meters);
         return new HikariDataSource(config);
     }
 
